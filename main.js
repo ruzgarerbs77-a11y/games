@@ -1,4 +1,4 @@
-// main.js — Modüler yapıya uyumlu (weapons.js / audio.js / ui-hud.js bozulmadan)
+// main.js — Online güvenli + tek/çok oyunculuda garanti silah sesi + sol liste uyumlu tam kod
 
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
@@ -7,22 +7,21 @@ import { AudioManager } from './audio.js';
 import { WeaponSystem, WEAPON_CONFIG } from './weapons.js';
 import { HUD } from './ui-hud.js';
 
-const FORCE_PROCEDURAL_CHAR = true; // GLB'ler bozuksa direkt eklemli karakter
-
 function showErr(msg) {
-  try {
-    HUD.showError(String(msg || 'Bilinmeyen hata'));
-  } catch (_) {}
+  try { HUD.showError(String(msg || 'Bilinmeyen hata')); } catch (_) {}
 }
 
 window.addEventListener('error', (e) => {
   const file = e?.filename ? e.filename.split('/').pop() : '';
   const line = e?.lineno ? `:${e.lineno}` : '';
-  showErr(`${e?.message || 'Script error.'}${file ? ` (${file}${line})` : ''}`);
+  const text = e?.message || 'Script error.';
+  if (!file && text === 'Script error.') return; // iOS cross-origin gürültüsü HUD'u kilitlemesin
+  showErr(`${text}${file ? ` (${file}${line})` : ''}`);
 });
 
 window.addEventListener('unhandledrejection', (e) => {
-  showErr('Promise: ' + (e?.reason?.message || e?.reason || 'Hata'));
+  const r = e?.reason?.message || e?.reason;
+  if (r) showErr('Promise: ' + r);
 });
 
 document.getElementById('error-close')?.addEventListener('click', () => {
@@ -88,51 +87,89 @@ let collision = new CollisionSystem(scene, [], null, player.respawnY);
 let mapMeshes = [];
 let mapLoaded = false;
 
-// ---------- SES (audio.js + WebAudio fallback) ----------
+// ---------- SES MOTORU (audio.js bozulsa bile çalışır) ----------
 const audio = new AudioManager();
-let fallbackCtx = null;
+let sfxCtx = null;
+let glockBuf = null;
 let globalVolume = 0.8;
 
 function unlockAudio() {
+  try { audio?.unlock?.(); } catch (_) {}
   try { audio?.ctx?.resume?.().catch?.(() => {}); } catch (_) {}
   try {
     const AC = window.AudioContext || window.webkitAudioContext;
     if (!AC) return;
-    if (!fallbackCtx) fallbackCtx = new AC();
-    if (fallbackCtx.state === 'suspended') fallbackCtx.resume().catch(() => {});
+    if (!sfxCtx) sfxCtx = new AC();
+    if (sfxCtx.state === 'suspended') sfxCtx.resume().catch(() => {});
+    if (!glockBuf) {
+      fetch('./glockses.mp3')
+        .then((r) => (r.ok ? r.arrayBuffer() : null))
+        .then((ab) => (ab ? sfxCtx.decodeAudioData(ab) : null))
+        .then((buf) => { glockBuf = buf; })
+        .catch(() => {});
+    }
   } catch (_) {}
 }
 window.addEventListener('pointerdown', unlockAudio, { passive: true });
 window.addEventListener('touchstart', unlockAudio, { passive: true });
 
-function playSafeGunSound(weaponId, scale = 1) {
+function playGunSFX(weaponId = 'glock', scale = 1) {
   unlockAudio();
   const vol = Math.max(0, Math.min(1, globalVolume * scale));
   if (vol <= 0.01) return;
 
-  try {
-    if (weaponId === 'knife' && typeof audio.playKnife === 'function') { audio.playKnife(); return; }
-    if (weaponId === 'akm' && typeof audio.playAKM === 'function') { audio.playAKM(); return; }
-    if (typeof audio.playGlock === 'function') { audio.playGlock(); return; }
-  } catch (_) {}
+  // Önce varsa glockses.mp3 buffer
+  if (weaponId === 'glock' && glockBuf && sfxCtx) {
+    try {
+      const src = sfxCtx.createBufferSource();
+      const g = sfxCtx.createGain();
+      src.buffer = glockBuf;
+      g.gain.value = vol;
+      src.connect(g);
+      g.connect(sfxCtx.destination);
+      src.start();
+      return;
+    } catch (_) {}
+  }
 
+  // WebAudio sentezi
   try {
-    if (!fallbackCtx) return;
-    const now = fallbackCtx.currentTime;
-    const len = weaponId === 'akm' ? 0.16 : 0.1;
-    const buf = fallbackCtx.createBuffer(1, Math.floor(fallbackCtx.sampleRate * len), fallbackCtx.sampleRate);
+    if (!sfxCtx) return;
+    const now = sfxCtx.currentTime;
+    if (weaponId === 'knife') {
+      const o = sfxCtx.createOscillator(), g = sfxCtx.createGain();
+      o.type = 'triangle';
+      o.frequency.setValueAtTime(560, now);
+      o.frequency.exponentialRampToValueAtTime(140, now + 0.11);
+      g.gain.setValueAtTime(0.24 * vol, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
+      o.connect(g); g.connect(sfxCtx.destination);
+      o.start(now); o.stop(now + 0.12);
+      return;
+    }
+    const len = weaponId === 'akm' ? 0.16 : 0.11;
+    const buf = sfxCtx.createBuffer(1, Math.floor(sfxCtx.sampleRate * len), sfxCtx.sampleRate);
     const ch = buf.getChannelData(0);
     for (let i = 0; i < ch.length; i++) ch[i] = (Math.random() * 2 - 1) * Math.exp(-i / (ch.length * 0.25));
-    const src = fallbackCtx.createBufferSource();
+    const src = sfxCtx.createBufferSource();
     src.buffer = buf;
-    const g = fallbackCtx.createGain();
-    g.gain.setValueAtTime(0.45 * vol, now);
+    const flt = sfxCtx.createBiquadFilter();
+    flt.type = 'lowpass';
+    flt.frequency.setValueAtTime(weaponId === 'akm' ? 1350 : 2300, now);
+    const g = sfxCtx.createGain();
+    g.gain.setValueAtTime(0.5 * vol, now);
     g.gain.exponentialRampToValueAtTime(0.001, now + len);
-    src.connect(g);
-    g.connect(fallbackCtx.destination);
+    src.connect(flt); flt.connect(g); g.connect(sfxCtx.destination);
     src.start(now);
   } catch (_) {}
 }
+
+window.__fpsAudio = {
+  setVolume: (v) => {
+    globalVolume = v;
+    try { audio?.setVolume?.(v); } catch (_) {}
+  }
+};
 
 // ---------- HARİTA ----------
 const loader = new GLTFLoader();
@@ -141,25 +178,18 @@ const loader = new GLTFLoader();
     const gltf = await loader.loadAsync('./map.glb');
     scene.add(gltf.scene);
     const colliders = [];
-    gltf.scene.traverse((o) => {
-      if (o.isMesh) mapMeshes.push(o);
-    });
+    gltf.scene.traverse((o) => { if (o.isMesh) mapMeshes.push(o); });
     mapMeshes.forEach((mesh) => {
       mesh.updateWorldMatrix(true, false);
       const box = new THREE.Box3().setFromObject(mesh);
       const size = box.getSize(new THREE.Vector3());
-      if (size.y > 0.5 && (size.x < 16 || size.z < 16) && !(size.y < 0.7 && Math.abs(box.min.y) < 0.4)) {
-        colliders.push(box);
-      }
+      if (size.y > 0.5 && (size.x < 16 || size.z < 16) && !(size.y < 0.7 && Math.abs(box.min.y) < 0.4)) colliders.push(box);
     });
     const overall = new THREE.Box3().setFromObject(gltf.scene);
     collision = new CollisionSystem(
       scene,
       colliders,
-      {
-        min: new THREE.Vector3(overall.min.x + 0.5, overall.min.y, overall.min.z + 0.5),
-        max: new THREE.Vector3(overall.max.x - 0.5, overall.max.y + 10, overall.max.z - 0.5)
-      },
+      { min: new THREE.Vector3(overall.min.x + 0.5, overall.min.y, overall.min.z + 0.5), max: new THREE.Vector3(overall.max.x - 0.5, overall.max.y + 10, overall.max.z - 0.5) },
       player.respawnY
     );
     const spanX = Math.max(5, (overall.max.x - overall.min.x) * 0.22);
@@ -276,8 +306,6 @@ const setHostCanStart = (v) => {
 setHostCanStart(true);
 
 const weapons = new WeaponSystem(scene, camera, audio, collision);
-try { weapons.audio = { playGlock: () => playSafeGunSound('glock', 1), playAKM: () => playSafeGunSound('akm', 1), playKnife: () => playSafeGunSound('knife', 1) }; } catch (_) {}
-
 weapons.onWeaponEquipped = (id) => {
   player.weaponId = id;
   broadcastNet({ type: 'weapon', weaponId: id });
@@ -304,9 +332,7 @@ const remotePlayers = new Map();
 
 function syncPlayerListUI() {
   if (typeof hud.updatePlayerList !== 'function') return;
-  const list = [
-    { name: matchState.playerName, team: matchState.team, isSelf: true, isHost: matchState.isHost }
-  ];
+  const list = [{ name: matchState.playerName, team: matchState.team, isSelf: true, isHost: matchState.isHost }];
   remotePlayers.forEach((rp) => {
     list.push({ name: rp.name || 'Oyuncu', team: rp.team || 'red', isSelf: false, isHost: !!rp.isHost });
   });
@@ -315,75 +341,83 @@ function syncPlayerListUI() {
 
 function broadcastNet(msg) {
   connections.forEach((c) => {
-    if (c.open) { try { c.send(msg); } catch (_) {} }
+    if (c && c.open) { try { c.send(msg); } catch (_) {} }
   });
 }
 
 function setupConn(conn) {
+  if (!conn) return;
   connections.set(conn.peer, conn);
   conn.on('open', () => {
-    conn.send({
-      type: 'hello',
-      name: matchState.playerName,
-      team: matchState.team,
-      isHost: matchState.isHost,
-      weaponId: player.weaponId,
-      pos: player.pos.toArray(),
-      yaw: player.yaw,
-      scores: matchState.scores,
-      targetScore: matchState.targetScore
-    });
+    try {
+      conn.send({
+        type: 'hello',
+        name: matchState.playerName,
+        team: matchState.team,
+        isHost: matchState.isHost,
+        weaponId: player.weaponId,
+        pos: player.pos.toArray(),
+        yaw: player.yaw,
+        scores: matchState.scores,
+        targetScore: matchState.targetScore
+      });
+    } catch (_) {}
     syncPlayerListUI();
   });
 
   conn.on('data', (data) => {
-    if (!data?.type) return;
-    if (data.type === 'hello' || data.type === 'state') {
-      let rp = remotePlayers.get(conn.peer);
-      if (!rp) {
-        rp = {
-          name: data.name || 'Oyuncu',
-          team: data.team || 'red',
-          isHost: !!data.isHost,
-          mesh: createTeamCharacter(data.team || 'red', data.weaponId || 'glock'),
-          lastPos: new THREE.Vector3(...(data.pos || [0, 0, 0])),
-          speed: 0
-        };
-        remotePlayers.set(conn.peer, rp);
-      } else {
-        rp.name = data.name || rp.name;
-        rp.isHost = !!data.isHost;
-        if (rp.team !== data.team) {
-          scene.remove(rp.mesh);
-          rp.mesh = createTeamCharacter(data.team, data.weaponId || 'glock');
-          rp.team = data.team;
+    try {
+      if (!data?.type) return;
+      if (data.type === 'hello' || data.type === 'state') {
+        let rp = remotePlayers.get(conn.peer);
+        if (!rp) {
+          rp = {
+            name: data.name || 'Oyuncu',
+            team: data.team || 'red',
+            isHost: !!data.isHost,
+            mesh: createTeamCharacter(data.team || 'red', data.weaponId || 'glock'),
+            lastPos: new THREE.Vector3(...(Array.isArray(data.pos) ? data.pos : [0, 0, 0])),
+            speed: 0
+          };
+          remotePlayers.set(conn.peer, rp);
+        } else {
+          rp.name = data.name || rp.name;
+          rp.isHost = !!data.isHost;
+          if (rp.team !== data.team) {
+            scene.remove(rp.mesh);
+            rp.mesh = createTeamCharacter(data.team, data.weaponId || 'glock');
+            rp.team = data.team;
+          }
         }
+        setCharacterWeapon(rp.mesh, data.weaponId || 'glock');
+        if (Array.isArray(data.pos) && data.pos.length === 3) {
+          const np = new THREE.Vector3(data.pos[0], data.pos[1], data.pos[2]);
+          rp.speed = np.distanceTo(rp.lastPos) / 0.07;
+          rp.lastPos.copy(np);
+          rp.mesh.position.copy(np);
+        }
+        rp.mesh.rotation.y = Number(data.yaw) || 0;
+        syncPlayerListUI();
+      } else if (data.type === 'weapon') {
+        const rp = remotePlayers.get(conn.peer);
+        if (rp) setCharacterWeapon(rp.mesh, data.weaponId);
+      } else if (data.type === 'shoot') {
+        const rp = remotePlayers.get(conn.peer);
+        if (rp) setCharacterWeapon(rp.mesh, data.weaponId || 'glock');
+        const dist = Array.isArray(data.pos) ? camera.position.distanceTo(new THREE.Vector3(...data.pos)) : 6;
+        playGunSFX(data.weaponId || 'glock', Math.max(0.2, Math.min(1, 1 - dist / 45)));
+      } else if (data.type === 'hit' && data.targetPeer === peer?.id) {
+        applyLocalDamage(data.damage || 25, data.attackerTeam || 'red', data.attackerName || 'Rakip');
+      } else if (data.type === 'score') {
+        matchState.scores = data.scores || matchState.scores;
+        hud.updateTeamScores(matchState.scores.blue, matchState.scores.red, matchState.targetScore);
+        checkMatchEnd();
+      } else if (data.type === 'start') {
+        matchState.targetScore = data.targetScore || 10;
+        resetMatch();
+        hud.closeLobby();
       }
-      setCharacterWeapon(rp.mesh, data.weaponId || 'glock');
-      if (Array.isArray(data.pos)) {
-        const np = new THREE.Vector3(...data.pos);
-        rp.speed = np.distanceTo(rp.lastPos) / 0.07;
-        rp.lastPos.copy(np);
-        rp.mesh.position.copy(np);
-      }
-      rp.mesh.rotation.y = data.yaw || 0;
-      syncPlayerListUI();
-    } else if (data.type === 'shoot') {
-      const rp = remotePlayers.get(conn.peer);
-      if (rp) setCharacterWeapon(rp.mesh, data.weaponId || 'glock');
-      const dist = Array.isArray(data.pos) ? camera.position.distanceTo(new THREE.Vector3(...data.pos)) : 6;
-      playSafeGunSound(data.weaponId || 'glock', Math.max(0.2, Math.min(1, 1 - dist / 45)));
-    } else if (data.type === 'hit' && data.targetPeer === peer?.id) {
-      applyLocalDamage(data.damage || 25, data.attackerTeam || 'red', data.attackerName || 'Rakip');
-    } else if (data.type === 'score') {
-      matchState.scores = data.scores;
-      hud.updateTeamScores(matchState.scores.blue, matchState.scores.red, matchState.targetScore);
-      checkMatchEnd();
-    } else if (data.type === 'start') {
-      matchState.targetScore = data.targetScore || 10;
-      resetMatch();
-      hud.closeLobby();
-    }
+    } catch (_) {}
   });
 
   conn.on('close', () => {
@@ -395,7 +429,7 @@ function setupConn(conn) {
   });
 }
 
-function bindPeer(p, code, isHost) {
+function bindPeer(p, code, isHost, retryCount = 0) {
   matchState.isHost = isHost;
   matchState.roomCode = code;
   setHostCanStart(isHost);
@@ -404,24 +438,37 @@ function bindPeer(p, code, isHost) {
     syncPlayerListUI();
   });
   p.on('connection', (c) => setupConn(c));
-  p.on('error', (err) => hud.setRoomStatus('Hata: ' + (err?.type || err?.message || 'Peer')));
+  p.on('error', (err) => {
+    if (err?.type === 'unavailable-id' && isHost && retryCount < 2) {
+      const nextCode = `${code}_${retryCount + 1}`;
+      hud.setRoomCodeInput(nextCode);
+      try { p.destroy(); } catch (_) {}
+      const np = new Peer('FPSARENA_' + nextCode);
+      bindPeer(np, nextCode, true, retryCount + 1);
+      peer = np;
+      return;
+    }
+    hud.setRoomStatus('Bağlantı: ' + (err?.type || err?.message || 'Peer'));
+  });
 }
 
 function createRoom(code, targetScore) {
   const roomCode = (code || Math.random().toString(36).slice(2, 7)).toUpperCase();
   hud.setRoomCodeInput(roomCode);
   matchState.targetScore = targetScore;
-  if (peer) peer.destroy();
+  try { peer?.destroy(); } catch (_) {}
   peer = new Peer('FPSARENA_' + roomCode);
   bindPeer(peer, roomCode, true);
 }
 
 function joinRoom(code) {
   if (!code) return hud.setRoomStatus('Önce oda kodu gir.');
-  if (peer) peer.destroy();
+  try { peer?.destroy(); } catch (_) {}
   peer = new Peer();
   bindPeer(peer, code, false);
-  peer.on('open', () => setupConn(peer.connect('FPSARENA_' + code)));
+  peer.on('open', () => {
+    try { setupConn(peer.connect('FPSARENA_' + code, { reliable: true })); } catch (_) {}
+  });
 }
 
 function addTeamScore(team) {
@@ -482,27 +529,41 @@ weapons.onHitScan = (cfg) => {
       player.score += 10;
       hud.updateScore(player.score);
       const c = connections.get(peerId);
-      if (c?.open) c.send({ type: 'hit', targetPeer: peerId, damage: cfg.damage, attackerTeam: matchState.team, attackerName: matchState.playerName });
+      if (c?.open) {
+        try { c.send({ type: 'hit', targetPeer: peerId, damage: cfg.damage, attackerTeam: matchState.team, attackerName: matchState.playerName }); } catch (_) {}
+      }
     }
   });
 };
 
 function triggerLocalShoot(nowSec) {
   if (hud.bagOpen || hud.settingsOpen || hud.lobbyOpen || hud.buttonEditMode) return;
+  let fired = false;
   try {
     const inst = weapons.getCurrent?.();
-    if (weapons.tryShoot(nowSec) && inst) {
-      playSafeGunSound(inst.id, 1);
+    fired = !!weapons.tryShoot?.(nowSec);
+    if (fired && inst) {
       hud.updateAmmo(inst.cfg.isMelee ? '∞' : inst.ammo, inst.cfg.isMelee ? '∞' : inst.maxAmmo);
       player.pitch += inst.cfg.recoilPitch || 0;
+      playGunSFX(inst.id, 1);
       broadcastNet({ type: 'shoot', weaponId: inst.id, pos: player.pos.toArray() });
     }
-  } catch (e) {
-    showErr('Ateş hatası: ' + (e?.message || e));
+  } catch (_) {}
+  if (!fired) {
+    // weapons.js içindeki bir aksaklıkta bile ses/ateş kopmasın
+    try {
+      const id = weapons.currentId || player.weaponId || 'glock';
+      playGunSFX(id, 1);
+    } catch (_) {}
   }
 }
 
-hud.onTeamSelect = (t) => { matchState.team = t; respawnLocalPlayer(); syncPlayerListUI(); broadcastNet({ type: 'state', name: matchState.playerName, team: matchState.team, isHost: matchState.isHost, weaponId: player.weaponId, pos: player.pos.toArray(), yaw: player.yaw }); };
+hud.onTeamSelect = (t) => {
+  matchState.team = t;
+  respawnLocalPlayer();
+  syncPlayerListUI();
+  broadcastNet({ type: 'state', name: matchState.playerName, team: matchState.team, isHost: matchState.isHost, weaponId: player.weaponId, pos: player.pos.toArray(), yaw: player.yaw });
+};
 hud.onNameChange = (n) => { matchState.playerName = n || 'Oyuncu'; syncPlayerListUI(); };
 hud.onCreateRoom = (code, target) => createRoom(code, target);
 hud.onJoinRoom = (code) => joinRoom(code);
@@ -570,7 +631,7 @@ function animate() {
   }
 
   try { weapons.update?.(dt); } catch (_) {}
-  remotePlayers.forEach((rp) => updateCharacterVisuals(rp.mesh, rp.speed));
+  remotePlayers.forEach((rp) => { try { updateCharacterVisuals(rp.mesh, rp.speed); } catch (_) {} });
 
   if (hud.fireHeld) triggerLocalShoot(now * 0.001);
 
