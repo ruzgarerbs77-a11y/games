@@ -1,4 +1,4 @@
-// ui-hud.js — Ayarlar içi buton düzenleme modu + Onay/Kapat barı + Host maç başlatma kontrolü
+// ui-hud.js — Tam kod (Onay barı, sol üst canlı oyuncu listesi, Host maç başlatma kontrolü, ayarlar & lobi)
 
 export class HUD {
   constructor() {
@@ -83,6 +83,7 @@ export class HUD {
     this._bindLobby();
     this._applySettings();
     this.setHostCanStart(true);
+    this.updatePlayerList([]);
   }
 
   _createEditBar() {
@@ -105,6 +106,51 @@ export class HUD {
     bar.querySelector('#edit-bar-reset')?.addEventListener('click', () => {
       this._resetButtons();
     });
+  }
+
+  updatePlayerList(players = []) {
+    let el = document.getElementById('room-player-list');
+    if (!el) {
+      el = document.createElement('div');
+      el.id = 'room-player-list';
+      el.style.cssText = [
+        'position:fixed',
+        'top:calc(env(safe-area-inset-top,0px) + 104px)',
+        'left:12px',
+        'z-index:8500',
+        'min-width:150px',
+        'max-width:220px',
+        'background:rgba(12,16,26,0.78)',
+        'border:1px solid rgba(255,255,255,0.16)',
+        'border-radius:10px',
+        'padding:8px 10px',
+        'color:#f8fafc',
+        'font-size:12px',
+        'font-weight:700',
+        'pointer-events:none',
+        'backdrop-filter:blur(6px)'
+      ].join(';');
+      document.getElementById('hud')?.appendChild(el);
+    }
+
+    if (!players.length) {
+      el.innerHTML = '<div style="opacity:.7">Odada kimse yok</div>';
+      return;
+    }
+
+    el.innerHTML =
+      '<div style="font-size:10px;letter-spacing:.06em;opacity:.75;margin-bottom:4px">ODADAKİLER</div>' +
+      players
+        .map((p) => {
+          const dot = p.team === 'red' ? '#ef4444' : '#3b82f6';
+          const tag = p.isSelf ? ' (Sen)' : p.isHost ? ' (Host)' : '';
+          const safeName = String(p.name || 'Oyuncu').replace(/[<>&"]/g, '');
+          return `<div style="display:flex;align-items:center;gap:6px;margin:2px 0">
+            <span style="width:8px;height:8px;border-radius:50%;background:${dot};flex:0 0 auto"></span>
+            <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${safeName}${tag}</span>
+          </div>`;
+        })
+        .join('');
   }
 
   setButtonEditMode(active) {
