@@ -33,7 +33,7 @@ const matchState = {
   playerName: 'Oyuncu',
   team: 'blue',
   hat: 'cap',
-  weather: 'clear', // 'clear' | 'snow' | 'rain' (kişiye özel)
+  weather: 'clear',
   targetScore: 10,
   scores: { blue: 0, red: 0 },
   ended: false,
@@ -54,7 +54,7 @@ const player = {
   jumpVel: 5.6,
   gravity: -16,
   eyeHeight: 1.65,
-  radius: 0.45,
+  radius: 0.34,
   joyX: 0,
   joyY: 0,
   shake: 0,
@@ -156,9 +156,7 @@ function applyFaceFromDataUrl(dataUrl) {
     customFaceDataUrl = smallUrl;
     try { localStorage.setItem('fps_custom_face_v1', smallUrl); } catch (_) {}
     const t = new THREE.Texture(img);
-    t.colorSpace = THREE.SRGBColorSpace;
-    t.flipY = true;
-    t.needsUpdate = true;
+    t.colorSpace = THREE.SRGBColorSpace; t.flipY = true; t.needsUpdate = true;
     faceTexture = t;
     faceListeners.forEach((fn) => fn(t));
     broadcastNet({ type: 'face', peerId: peer?.id || '', dataUrl: smallUrl });
@@ -181,7 +179,7 @@ function applyFaceFromDataUrl(dataUrl) {
   img.src = './IMG_9419.jpeg';
 })();
 
-// ---------- KİŞİYE ÖZEL HAVA DURUMU (KAR / YAĞMUR) ----------
+// ---------- KİŞİYE ÖZEL HAVA DURUMU ----------
 const weatherCount = 1400;
 const weatherPos = new Float32Array(weatherCount * 3);
 for (let i = 0; i < weatherCount; i++) {
@@ -205,16 +203,12 @@ function setWeatherMode(mode) {
     scene.fog = new THREE.Fog(0x87a9c9, 35, 130);
   } else if (matchState.weather === 'snow') {
     weatherPoints.visible = true;
-    weatherMat.color.setHex(0xf8fafc);
-    weatherMat.size = 0.34;
-    scene.background = new THREE.Color(0xcbd5e1);
-    scene.fog = new THREE.Fog(0xcbd5e1, 22, 95);
+    weatherMat.color.setHex(0xf8fafc); weatherMat.size = 0.34;
+    scene.background = new THREE.Color(0xcbd5e1); scene.fog = new THREE.Fog(0xcbd5e1, 22, 95);
   } else {
     weatherPoints.visible = true;
-    weatherMat.color.setHex(0x93c5fd);
-    weatherMat.size = 0.16;
-    scene.background = new THREE.Color(0x475569);
-    scene.fog = new THREE.Fog(0x475569, 20, 85);
+    weatherMat.color.setHex(0x93c5fd); weatherMat.size = 0.16;
+    scene.background = new THREE.Color(0x475569); scene.fog = new THREE.Fog(0x475569, 20, 85);
   }
 }
 
@@ -234,20 +228,19 @@ function updateWeather(dt) {
   weatherGeo.attributes.position.needsUpdate = true;
 }
 
-// ---------- HARİTA & SERT DUVAR ÇARPIŞMASI ----------
+// ---------- HARİTA & SADECE DUVAR ÇARPIŞMASI ----------
 function groundAt(pos) {
   const gy = collision?.sampleGround?.(pos, mapMeshes);
   return typeof gy === 'number' && Number.isFinite(gy) ? gy : null;
 }
 
-function pushOutOfWalls(pos, radius = 0.45) {
+function pushOutOfWalls(pos, radius = 0.34) {
   for (let i = 0; i < wallBoxes.length; i++) {
     const b = wallBoxes[i];
-    if (pos.y + 1.7 < b.min.y || pos.y > b.max.y) continue;
+    if (pos.y + 1.55 < b.min.y || pos.y > b.max.y) continue;
     const cx = Math.max(b.min.x, Math.min(pos.x, b.max.x));
     const cz = Math.max(b.min.z, Math.min(pos.z, b.max.z));
-    const dx = pos.x - cx;
-    const dz = pos.z - cz;
+    const dx = pos.x - cx, dz = pos.z - cz;
     const d2 = dx * dx + dz * dz;
     if (d2 < radius * radius) {
       const d = Math.sqrt(d2) || 0.001;
@@ -266,26 +259,31 @@ function pushOutOfWalls(pos, radius = 0.45) {
     const colliders = [];
     wallBoxes = [];
     gltf.scene.traverse((o) => { if (o.isMesh) mapMeshes.push(o); });
+    const overall = new THREE.Box3().setFromObject(gltf.scene);
+    const overallSize = overall.getSize(new THREE.Vector3());
+
     mapMeshes.forEach((m) => {
       m.updateWorldMatrix(true, true);
       const b = new THREE.Box3().setFromObject(m);
       const s = b.getSize(new THREE.Vector3());
-      const isFlatFloor = s.y < 0.85 && Math.max(s.x, s.z) > 16;
-      if (!isFlatFloor && s.y > 0.35 && s.x > 0.1 && s.z > 0.1) {
+      const coversWholeArena = s.x > overallSize.x * 0.7 && s.z > overallSize.z * 0.7;
+      const isFlatFloor = s.y < 1.1;
+      const isWall = !coversWholeArena && !isFlatFloor && s.y > 1.2 && Math.min(s.x, s.z) < 6;
+      if (isWall) {
         colliders.push(b);
         wallBoxes.push(b);
       }
     });
-    const ov = new THREE.Box3().setFromObject(gltf.scene);
+
     collision = new CollisionSystem(
       scene,
       colliders,
-      { min: new THREE.Vector3(ov.min.x + 0.5, ov.min.y, ov.min.z + 0.5), max: new THREE.Vector3(ov.max.x - 0.5, ov.max.y + 10, ov.max.z - 0.5) },
+      { min: new THREE.Vector3(overall.min.x + 0.5, overall.min.y, overall.min.z + 0.5), max: new THREE.Vector3(overall.max.x - 0.5, overall.max.y + 10, overall.max.z - 0.5) },
       player.respawnY
     );
-    const spanX = Math.max(8, (ov.max.x - ov.min.x) * 0.28), midZ = (ov.min.z + ov.max.z) * 0.5;
-    const bY = groundAt(new THREE.Vector3(-spanX, ov.max.y, midZ - 4)) ?? (ov.min.y + 1);
-    const rY = groundAt(new THREE.Vector3( spanX, ov.max.y, midZ + 4)) ?? (ov.min.y + 1);
+    const spanX = Math.max(8, (overall.max.x - overall.min.x) * 0.28), midZ = (overall.min.z + overall.max.z) * 0.5;
+    const bY = groundAt(new THREE.Vector3(-spanX, overall.max.y, midZ - 4)) ?? (overall.min.y + 1);
+    const rY = groundAt(new THREE.Vector3( spanX, overall.max.y, midZ + 4)) ?? (overall.min.y + 1);
     BASE_SPAWNS.blue.pos.set(-spanX, bY + 0.1, midZ - 4);
     BASE_SPAWNS.red.pos.set(spanX, rY + 0.1, midZ + 4);
   } catch (_) {
@@ -296,7 +294,7 @@ function pushOutOfWalls(pos, radius = 0.45) {
   mapLoaded = true;
 })();
 
-// ---------- KARAKTER, SİYAH GLOCK & ŞAPKA ----------
+// ---------- KARAKTER, SADECE SİYAH GLOCK & ŞAPKA ----------
 function buildHandWeapon(weaponId) {
   const g = new THREE.Group();
   if (weaponId === 'knife') {
@@ -304,18 +302,20 @@ function buildHandWeapon(weaponId) {
     hilt.position.set(0, 0, 0.03);
     const blade = new THREE.Mesh(new THREE.BoxGeometry(0.018, 0.032, 0.145), new THREE.MeshStandardMaterial({ color: 0xe2e8f0, metalness: 0.9, roughness: 0.2 }));
     blade.position.set(0, 0, 0.135);
-    g.add(hilt, blade);
-    return g;
+    g.add(hilt, blade); return g;
   }
   if (weaponId === 'glock') {
     const blackMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, metalness: 0.72, roughness: 0.34 });
     const slide = new THREE.Mesh(new THREE.BoxGeometry(0.068, 0.078, 0.27), blackMat); slide.position.set(0, 0.015, 0.135);
     const grip = new THREE.Mesh(new THREE.BoxGeometry(0.056, 0.12, 0.072), blackMat); grip.position.set(0, -0.06, 0.02); grip.rotation.x = -0.22;
-    g.add(slide, grip);
-    return g;
+    g.add(slide, grip); return g;
   }
-  const m = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.1, 0.56), new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.7, roughness: 0.35 }));
-  m.position.set(0, 0, 0.28); g.add(m); return g;
+  // AK-47 / AKM kendi renginde (ahşap + koyu çelik)
+  const rec = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.1, 0.56), new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.7, roughness: 0.35 }));
+  rec.position.set(0, 0, 0.28);
+  const wood = new THREE.Mesh(new THREE.BoxGeometry(0.075, 0.08, 0.2), new THREE.MeshStandardMaterial({ color: 0x854d0e, roughness: 0.65 }));
+  wood.position.set(0, -0.02, 0.44);
+  g.add(rec, wood); return g;
 }
 
 function buildHatMesh(hatId, teamColor) {
@@ -335,8 +335,7 @@ function buildHatMesh(hatId, teamColor) {
   } else if (hatId === 'helmet') {
     const dome = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.2, 0.48), teamMat); dome.position.set(0, 0.26, 0);
     const earL = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.16, 0.22), dark); earL.position.set(-0.25, 0.16, 0);
-    const earR = earL.clone(); earR.position.x = 0.25;
-    g.add(dome, earL, earR);
+    const earR = earL.clone(); earR.position.x = 0.25; g.add(dome, earL, earR);
   } else if (hatId === 'crown') {
     const base = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.12, 0.4), gold); base.position.set(0, 0.25, 0);
     [[-0.14, 0.14], [0.14, 0.14], [-0.14, -0.14], [0.14, -0.14]].forEach(([x, z]) => {
@@ -347,12 +346,12 @@ function buildHatMesh(hatId, teamColor) {
   return g;
 }
 
-function createSquareCharacter(team, weaponId = 'glock', hatId = 'cap', initialFaceTex = null) {
+function createSquareCharacter(team, weaponId = 'glock', hatId = 'cap') {
   const root = new THREE.Group(); root.frustumCulled = false;
   const col = team === 'blue' ? 0x2563eb : 0xef4444;
   const bodyMat = new THREE.MeshStandardMaterial({ color: col, roughness: 0.55, side: THREE.DoubleSide });
   const vestMat = new THREE.MeshStandardMaterial({ color: 0x18181b, roughness: 0.7, side: THREE.DoubleSide });
-  const faceMat = new THREE.MeshBasicMaterial({ map: initialFaceTex || faceTexture, side: THREE.DoubleSide });
+  const faceMat = new THREE.MeshBasicMaterial({ map: faceTexture, side: THREE.DoubleSide });
 
   const torso = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.72, 0.36), bodyMat); torso.position.y = 1.12;
   const chest = new THREE.Mesh(new THREE.BoxGeometry(0.66, 0.44, 0.4), vestMat); chest.position.y = 1.18;
@@ -380,16 +379,24 @@ function setCharacterHat(charRoot, hatId) {
   charRoot.userData.hatId = hatId; charRoot.userData.hatSlot.clear(); charRoot.userData.hatSlot.add(buildHatMesh(hatId, col));
 }
 
+const glockOriginalMats = new WeakMap();
 function tintEquippedGlockBlack() {
-  if (weapons?.currentId !== 'glock' || !weapons?.rigRoot) return;
+  if (!weapons?.rigRoot) return;
+  const isGlock = weapons.currentId === 'glock';
   weapons.rigRoot.traverse((o) => {
-    if (o.isMesh && o.material && !/skin|hand|arm/i.test(o.name || '')) {
-      o.material = o.material.clone(); o.material.color.setHex(0x111827); o.material.metalness = 0.75; o.material.roughness = 0.32;
+    if (!o.isMesh || !o.material || /skin|hand|arm/i.test(o.name || '')) return;
+    if (isGlock) {
+      if (!glockOriginalMats.has(o)) glockOriginalMats.set(o, o.material);
+      const m = o.material.clone();
+      m.color.setHex(0x111827); m.metalness = 0.75; m.roughness = 0.32;
+      o.material = m;
+    } else if (glockOriginalMats.has(o)) {
+      o.material = glockOriginalMats.get(o);
     }
   });
 }
 
-// ---------- HUD, ÇANTA, GALERİ YÜZÜ, HAVA & ODA ÇIKIŞI ----------
+// ---------- HUD, ÇANTA, GALERİ YÜZÜ, HAVA & MENÜDEN ÇIKIŞ ----------
 const hud = new HUD();
 window.__fpsUI = hud;
 hud.settings = Object.assign({ aimAssist: true }, hud.settings || {});
@@ -406,8 +413,7 @@ function refreshBagItems() {
   if (list && !list.querySelector('[data-bag-btn]')) {
     window.__bagItems.forEach((it) => {
       const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.dataset.bagBtn = it.id;
+      btn.type = 'button'; btn.dataset.bagBtn = it.id;
       btn.textContent = `${it.name} — ${it.ammo}/${it.maxAmmo}`;
       btn.style.cssText = 'display:block;width:100%;margin:6px 0;padding:10px;border-radius:10px;background:#1e293b;color:#fff;border:1px solid rgba(255,255,255,.18);font-weight:800;text-align:left';
       btn.onclick = () => { weapons.equip?.(it.id); tintEquippedGlockBlack(); refreshBagItems(); hud.closeBag?.(); };
@@ -416,14 +422,31 @@ function refreshBagItems() {
   }
 }
 
-function leaveRoom() {
+function exitToMenu() {
   connections.forEach((c) => { try { c.close(); } catch (_) {} });
   connections.clear();
   remotePlayers.forEach((rp) => { try { rp.mesh.userData?.dispose?.(); scene.remove(rp.mesh); } catch (_) {} });
   remotePlayers.clear();
   try { peer?.destroy(); } catch (_) {}
-  peer = null; matchState.isHost = true; matchState.scores = { blue: 0, red: 0 };
-  hud.updateTeamScores?.(0, 0, matchState.targetScore); hud.setRoomStatus?.('Odadan çıkıldı.'); syncPlayerListUI();
+  peer = null;
+  matchState.isHost = true; matchState.ended = false; matchState.scores = { blue: 0, red: 0 };
+  hud.updateTeamScores?.(0, 0, matchState.targetScore);
+  hud.setRoomStatus?.('Menüye dönüldü.');
+  syncPlayerListUI();
+  document.getElementById('settings-panel')?.classList.add('hidden');
+  document.getElementById('match-end-banner')?.classList.add('hidden');
+  hud.openLobby?.();
+  const lobby = document.getElementById('lobby-panel') || document.querySelector('.lobby-modal, #lobby');
+  lobby?.classList?.remove('hidden');
+}
+
+function addExitButton(container, id) {
+  if (!container || document.getElementById(id)) return;
+  const btn = document.createElement('button');
+  btn.id = id; btn.type = 'button'; btn.textContent = 'Menüden Çık';
+  btn.style.cssText = 'margin-top:8px;width:100%;padding:10px;border-radius:10px;background:#7f1d1d;color:#fff;border:1px solid rgba(255,255,255,.2);font-weight:800';
+  btn.addEventListener('click', exitToMenu);
+  container.appendChild(btn);
 }
 
 function ensureExtrasUI() {
@@ -453,13 +476,7 @@ function ensureExtrasUI() {
   }
 
   const lobby = document.getElementById('lobby-panel') || document.querySelector('.lobby-modal, #lobby');
-  if (lobby && !document.getElementById('btn-leave-room')) {
-    const btn = document.createElement('button');
-    btn.id = 'btn-leave-room'; btn.type = 'button'; btn.textContent = 'Odadan Çık';
-    btn.style.cssText = 'margin-top:8px;width:100%;padding:10px;border-radius:10px;background:#7f1d1d;color:#fff;border:1px solid rgba(255,255,255,.2);font-weight:800';
-    btn.addEventListener('click', leaveRoom);
-    lobby.appendChild(btn);
-  }
+  addExitButton(lobby, 'btn-exit-lobby');
 
   const settings = document.getElementById('settings-panel');
   if (settings && !document.getElementById('set-weather')) {
@@ -471,6 +488,7 @@ function ensureExtrasUI() {
     sel.value = matchState.weather;
     sel.onchange = () => setWeatherMode(sel.value);
   }
+  addExitButton(settings, 'btn-exit-settings');
 }
 ensureExtrasUI();
 
