@@ -78,7 +78,7 @@ let collision = new CollisionSystem(scene, [], null, player.respawnY);
 let mapMeshes = [];
 let mapLoaded = false;
 
-// ---------- SES MOTORU (1 şarjör sonrası susma fix) ----------
+// ---------- SES MOTORU ----------
 const audio = new AudioManager();
 window.__fpsAudio = audio;
 let sfxCtx = null;
@@ -114,7 +114,6 @@ function playGunSound(weaponId = 'glock', scale = 1) {
   unlockAudio();
   const vol = Math.max(0.08, Math.min(1, globalVolume * scale));
 
-  // Önce varsa glockses.mp3 buffer (tek seferlik, kısa ömürlü)
   if (weaponId === 'glock' && glockBuffer && sfxCtx) {
     try {
       const src = sfxCtx.createBufferSource();
@@ -129,7 +128,6 @@ function playGunSound(weaponId = 'glock', scale = 1) {
     } catch (_) {}
   }
 
-  // WebAudio sentezi (her atışta temiz disconnect)
   try {
     if (!sfxCtx) return;
     const now = sfxCtx.currentTime;
@@ -151,8 +149,29 @@ function playGunSound(weaponId = 'glock', scale = 1) {
   } catch (_) {}
 }
 
-// ---------- HARİTA ----------
+// ---------- HARİTA & KARAKTER GLB ----------
 const loader = new GLTFLoader();
+let sharedCharScene = null;
+let idleClip = null;
+
+async function tryLoadGLB(paths) {
+  for (const p of paths) {
+    try {
+      const gltf = await loader.loadAsync(encodeURI(p));
+      if (gltf?.scene) return gltf;
+    } catch (_) {}
+  }
+  return null;
+}
+
+(async function loadCharAssets() {
+  const charGltf = await tryLoadGLB(['./character.glb', './idle.glb', './Game/character.glb']);
+  if (charGltf) {
+    sharedCharScene = charGltf.scene;
+    idleClip = charGltf.animations?.[0] || null;
+  }
+})();
+
 (async function loadMap() {
   try {
     const gltf = await loader.loadAsync('./map.glb');
@@ -180,13 +199,11 @@ const loader = new GLTFLoader();
 
     const spanX = Math.max(8, (overall.max.x - overall.min.x) * 0.28);
     const midZ = (overall.min.z + overall.max.z) * 0.5;
-    const blueX = -spanX;
-    const redX  =  spanX;
-    const blueY = collision.sampleGround(new THREE.Vector3(blueX, overall.max.y, midZ - 4), mapMeshes) ?? (overall.min.y + 1);
-    const redY  = collision.sampleGround(new THREE.Vector3(redX,  overall.max.y, midZ + 4), mapMeshes) ?? (overall.min.y + 1);
+    const blueY = collision.sampleGround(new THREE.Vector3(-spanX, overall.max.y, midZ - 4), mapMeshes) ?? (overall.min.y + 1);
+    const redY  = collision.sampleGround(new THREE.Vector3( spanX, overall.max.y, midZ + 4), mapMeshes) ?? (overall.min.y + 1);
 
-    BASE_SPAWNS.blue.pos.set(blueX, blueY + 0.6, midZ - 4);
-    BASE_SPAWNS.red.pos.set(redX,  redY  + 0.6, midZ + 4);
+    BASE_SPAWNS.blue.pos.set(-spanX, blueY + 0.6, midZ - 4);
+    BASE_SPAWNS.red.pos.set( spanX, redY  + 0.6, midZ + 4);
     respawnLocalPlayer();
     mapLoaded = true;
   } catch (_) {
@@ -200,7 +217,7 @@ const loader = new GLTFLoader();
   }
 })();
 
-// ---------- KARE ADAM + SİLAH ----------
+// ---------- KARAKTER (GLB + KARE ADAM FALLBACK) ----------
 function buildHandWeaponMesh(weaponId) {
   const g = new THREE.Group();
   const isAK = weaponId === 'akm';
@@ -223,30 +240,61 @@ function createTeamCharacter(team, weaponId = 'glock') {
   const mat = new THREE.MeshStandardMaterial({ color: col, roughness: 0.4, metalness: 0.1, side: THREE.DoubleSide });
   const headMat = new THREE.MeshStandardMaterial({ color: 0xfde68a, roughness: 0.5, side: THREE.DoubleSide });
 
-  const body = new THREE.Mesh(new THREE.BoxGeometry(0.7, 1.2, 0.45), mat);
-  body.position.set(0, 0.95, 0);
-  body.frustumCulled = false;
+  let mixer = null;
+  let rightHandBone = null;
 
-  const head = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.45, 0.45), headMat);
-  head.position.set(0, 1.78, 0);
-  head.frustumCulled = false;
+  if (sharedCharScene) {
+    try {
+      const model = sharedCharScene.clone(true);
+      model.traverse((o) => {
+        if (o.isMesh) {
+          o.frustumCulled = false;
+          o.material = o.material.clone();
+          o.material.color.lerp(new THREE.Color(col), 0.35);
+        }
+        if (o.isBone && /hand.*r|r.*hand|righthand|mixamorigrighthand/i.test(o.name)) rightHandBone = o;
+      });
+      const box = new THREE.Box3().setFromObject(model);
+      const h = box.getSize(new THREE.Vector3()).y || 1.75;
+      model.scale.setScalar(Math.max(0.2, Math.min(4, 1.78 / Math.max(0.3, h))));
+      root.add(model);
+      if (idleClip) {
+        mixer = new THREE.AnimationMixer(model);
+        mixer.clipAction(idleClip).play();
+      }
+    } catch (_) {}
+  }
+
+  // Fallback / görünürlük garantisi için kare adam
+  const body = new THREE.Mesh(new THREE.BoxGeometry(0.68, 1.15, 0.42), mat);
+  body.position.set(0, 0.95, 0);
+  body.visible = !mixer;
+
+  const head = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.42, 0.42), headMat);
+  head.position.set(0, 1.75, 0);
+  head.visible = !mixer;
 
   const armR = new THREE.Group();
-  armR.position.set(0.5, 1.25, 0);
-  const armMesh = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.68, 0.24), mat);
+  armR.position.set(0.48, 1.25, 0);
+  const armMesh = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.65, 0.22), mat);
   armMesh.position.set(0, -0.25, 0.12);
+  armMesh.visible = !mixer;
   armR.add(armMesh);
 
   const handSlot = new THREE.Group();
-  handSlot.position.set(0, -0.54, 0.2);
   handSlot.add(buildHandWeaponMesh(weaponId));
-  armR.add(handSlot);
+  if (rightHandBone) {
+    rightHandBone.add(handSlot);
+  } else {
+    handSlot.position.set(0, -0.52, 0.18);
+    armR.add(handSlot);
+  }
 
   const beacon = new THREE.Mesh(
-    new THREE.BoxGeometry(0.28, 0.28, 0.28),
+    new THREE.BoxGeometry(0.24, 0.24, 0.24),
     new THREE.MeshBasicMaterial({ color: col })
   );
-  beacon.position.set(0, 2.35, 0);
+  beacon.position.set(0, 2.28, 0);
 
   const hitBoxMesh = new THREE.Mesh(
     new THREE.BoxGeometry(1.0, 2.2, 0.9),
@@ -255,7 +303,7 @@ function createTeamCharacter(team, weaponId = 'glock') {
   hitBoxMesh.position.set(0, 1.1, 0);
 
   root.add(body, head, armR, beacon, hitBoxMesh);
-  root.userData = { team, weaponId, handSlot, armR, hitBoxMesh };
+  root.userData = { team, weaponId, handSlot, armR, mixer, hitBoxMesh };
   scene.add(root);
   return root;
 }
@@ -267,19 +315,82 @@ function setCharacterWeapon(charRoot, weaponId) {
   charRoot.userData.handSlot.add(buildHandWeaponMesh(weaponId));
 }
 
-function updateCharacterVisuals(charRoot, speed) {
+function updateCharacterVisuals(charRoot, dt, speed) {
   charRoot.visible = true;
   charRoot.scale.set(1, 1, 1);
+  if (charRoot.userData.mixer) charRoot.userData.mixer.update(dt);
   const t = performance.now() * 0.01;
-  const amp = speed > 0.4 ? 0.45 : 0.06;
+  const amp = speed > 0.4 ? 0.4 : 0.05;
   if (charRoot.userData.armR) {
     charRoot.userData.armR.rotation.x = -0.5 + Math.sin(t) * amp;
   }
 }
 
+// ---------- HUD & AYARLAR (AİM ASSİST DAHİL) ----------
 const hud = new HUD();
 window.__fpsUI = hud;
 
+hud.settings = Object.assign({ aimAssist: true }, hud.settings || {});
+try {
+  const saved = JSON.parse(localStorage.getItem('fps_settings_v3') || '{}');
+  if (typeof saved.aimAssist === 'boolean') hud.settings.aimAssist = saved.aimAssist;
+} catch (_) {}
+
+function ensureAimAssistControl() {
+  const panel = document.getElementById('settings-panel');
+  if (!panel || document.getElementById('set-aim-assist')) return;
+  const row = document.createElement('div');
+  row.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:10px;margin:8px 0;color:#fff;font-size:13px;font-weight:700';
+  row.innerHTML = '<span>Yardımcı Nişan (Aim Assist)</span><input id="set-aim-assist" type="checkbox">';
+  panel.appendChild(row);
+  const cb = row.querySelector('#set-aim-assist');
+  cb.checked = !!hud.settings.aimAssist;
+  cb.addEventListener('change', () => {
+    hud.settings.aimAssist = !!cb.checked;
+    try {
+      const cur = JSON.parse(localStorage.getItem('fps_settings_v3') || '{}');
+      cur.aimAssist = hud.settings.aimAssist;
+      localStorage.setItem('fps_settings_v3', JSON.stringify(cur));
+    } catch (_) {}
+  });
+}
+ensureAimAssistControl();
+
+function applyAimAssist(strength = 0.14) {
+  if (!hud.settings?.aimAssist) return;
+  let bestYaw = null, bestPitch = null, bestAngle = 0.28; // ~16 derece koni
+  const camPos = camera.position;
+  const dirToTarget = new THREE.Vector3();
+
+  remotePlayers.forEach((rp) => {
+    if (rp.team === matchState.team) return;
+    const tp = rp.mesh.position.clone().add(new THREE.Vector3(0, 1.35, 0));
+    dirToTarget.subVectors(tp, camPos);
+    const dist = dirToTarget.length();
+    if (dist < 0.5 || dist > 65) return;
+    dirToTarget.normalize();
+    const targetYaw = Math.atan2(-dirToTarget.x, -dirToTarget.z);
+    const targetPitch = Math.asin(Math.max(-0.99, Math.min(0.99, dirToTarget.y)));
+
+    let dYaw = targetYaw - player.yaw;
+    while (dYaw > Math.PI) dYaw -= Math.PI * 2;
+    while (dYaw < -Math.PI) dYaw += Math.PI * 2;
+    const dPitch = targetPitch - player.pitch;
+    const ang = Math.hypot(dYaw, dPitch);
+    if (ang < bestAngle) {
+      bestAngle = ang;
+      bestYaw = dYaw;
+      bestPitch = dPitch;
+    }
+  });
+
+  if (bestYaw !== null) {
+    player.yaw += bestYaw * strength;
+    player.pitch = Math.max(-Math.PI / 2 + 0.05, Math.min(Math.PI / 2 - 0.05, player.pitch + bestPitch * strength));
+  }
+}
+
+// ---------- SİLAHLAR ----------
 const weapons = new WeaponSystem(scene, camera, audio, collision);
 weapons.onWeaponEquipped = (id) => {
   player.weaponId = id;
@@ -299,6 +410,7 @@ function refreshBagItems() {
   hud.refreshBag();
 }
 
+// ---------- AĞ (PEERJS) ----------
 let peer = null;
 const connections = new Map();
 const remotePlayers = new Map();
@@ -396,8 +508,8 @@ function setupConn(conn) {
       matchState.scores = data.scores;
       hud.updateTeamScores(matchState.scores.blue, matchState.scores.red, matchState.targetScore);
       checkMatchEnd();
-    } else if (data.type === 'start') {
-      matchState.targetScore = data.targetScore || 10;
+    } else if (data.type === 'start' || data.type === 'rematch') {
+      matchState.targetScore = data.targetScore || matchState.targetScore || 10;
       resetMatch();
       hud.closeLobby();
     }
@@ -450,7 +562,18 @@ function resetMatch() {
   player.score = 0;
   hud.updateScore(0);
   hud.updateTeamScores(0, 0, matchState.targetScore);
+  document.getElementById('match-end-banner')?.classList.add('hidden');
+  Object.values(weapons.weapons || {}).forEach((inst) => {
+    if (inst && !inst.cfg?.isMelee) inst.ammo = inst.cfg.magSize;
+  });
+  const cur = weapons.getCurrent?.();
+  if (cur) hud.updateAmmo(cur.cfg.isMelee ? '∞' : cur.ammo, cur.cfg.isMelee ? '∞' : cur.maxAmmo);
   respawnLocalPlayer();
+}
+
+function triggerRematch() {
+  resetMatch();
+  broadcastNet({ type: 'rematch', targetScore: matchState.targetScore });
 }
 
 function respawnLocalPlayer() {
@@ -497,19 +620,17 @@ weapons.onHitScan = (cfg) => {
 };
 
 function triggerLocalShoot(nowSec) {
+  if (matchState.ended) return;
+  applyAimAssist(0.12);
   const inst = weapons.getCurrent?.();
-  let ok = false;
-  try { ok = !!weapons.tryShoot?.(nowSec); } catch (_) {}
-  const wId = inst?.id || player.weaponId || 'glock';
-  playGunSound(wId, 1);
-  if (inst) {
-    hud.updateAmmo(inst.cfg.isMelee ? '∞' : inst.ammo, inst.cfg.isMelee ? '∞' : inst.maxAmmo);
-    if (ok) {
-      player.pitch += inst.cfg.recoilPitch || 0;
-      player.yaw += (Math.random() - 0.5) * (inst.cfg.recoilYaw || 0) * 2;
-    }
-  }
-  broadcastNet({ type: 'shoot', peerId: peer?.id || '', weaponId: wId, pos: player.pos.toArray() });
+  const fired = !!weapons.tryShoot?.(nowSec);
+  if (!fired || !inst) return; // Mermi yoksa veya şarjördeyse patlama sesi ÇIKMAZ
+
+  hud.updateAmmo(inst.cfg.isMelee ? '∞' : inst.ammo, inst.cfg.isMelee ? '∞' : inst.maxAmmo);
+  player.pitch += inst.cfg.recoilPitch || 0;
+  player.yaw += (Math.random() - 0.5) * (inst.cfg.recoilYaw || 0) * 2;
+  playGunSound(inst.id, 1);
+  broadcastNet({ type: 'shoot', peerId: peer?.id || '', weaponId: inst.id, pos: player.pos.toArray() });
 }
 
 hud.onTeamSelect = (t) => { matchState.team = t; respawnLocalPlayer(); syncPlayerListUI(); };
@@ -517,7 +638,9 @@ hud.onNameChange = (n) => { matchState.playerName = n || 'Oyuncu'; syncPlayerLis
 hud.onCreateRoom = (code, target) => createRoom(code, target);
 hud.onJoinRoom = (code) => joinRoom(code);
 hud.onStartMatch = (target) => { if (!matchState.isHost) return; matchState.targetScore = target; resetMatch(); broadcastNet({ type: 'start', targetScore: target }); };
-hud.onRematch = () => { if (matchState.isHost) { resetMatch(); broadcastNet({ type: 'start', targetScore: matchState.targetScore }); } };
+hud.onRematch = () => triggerRematch();
+document.getElementById('btn-rematch')?.addEventListener('click', () => triggerRematch());
+
 hud.onShoot = () => { if (!hud.bagOpen && !hud.settingsOpen && !hud.lobbyOpen && !hud.buttonEditMode) triggerLocalShoot(performance.now() * 0.001); };
 hud.onReload = () => { if (!hud.bagOpen && !hud.settingsOpen && !hud.lobbyOpen && !hud.buttonEditMode) weapons.reload(); };
 hud.onJump = () => {
@@ -532,6 +655,7 @@ hud.onJump = () => {
 hud.onADS = (a) => {
   if (hud.bagOpen || hud.settingsOpen || hud.lobbyOpen || hud.buttonEditMode) return;
   weapons.setADS(a);
+  if (a) applyAimAssist(0.35);
   const inst = weapons.getCurrent();
   if (inst) { camera.fov = a ? inst.cfg.adsFov : inst.cfg.normalFov; camera.updateProjectionMatrix(); }
 };
@@ -587,13 +711,13 @@ function animate() {
   lastTime = now;
   accum += dt;
   while (accum >= FIXED_DT) {
-    if (mapLoaded && !hud.lobbyOpen) updatePlayer(FIXED_DT);
+    if (mapLoaded && !hud.lobbyOpen && !matchState.ended) updatePlayer(FIXED_DT);
     accum -= FIXED_DT;
   }
 
   weapons.update(dt);
   if (mapLoaded) weapons.updatePickups(dt, player.pos, (id) => weapons.equip(id));
-  remotePlayers.forEach((rp) => updateCharacterVisuals(rp.mesh, rp.speed));
+  remotePlayers.forEach((rp) => updateCharacterVisuals(rp.mesh, dt, rp.speed));
 
   if (hud.fireHeld && !hud.bagOpen && !hud.settingsOpen && !hud.lobbyOpen && !hud.buttonEditMode) {
     triggerLocalShoot(now * 0.001);
