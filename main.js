@@ -130,20 +130,27 @@ function playGunSound(weaponId = 'glock', scale = 1) {
   src.start(now);
 }
 
-// ---------- YÜZ KAPLAMASI ----------
+// ---------- YÜZ KAPLAMASI (IMG_9419.jpeg) ----------
 let faceTexture = null;
 const faceListeners = new Set();
 (() => {
-  const img = new Image();
-  img.crossOrigin = 'anonymous';
-  img.onload = () => {
-    const t = new THREE.Texture(img);
-    t.colorSpace = THREE.SRGBColorSpace;
-    t.needsUpdate = true;
-    faceTexture = t;
-    faceListeners.forEach((fn) => fn(t));
-  };
-  img.src = './yuz.jpeg';
+  const candidates = ['./IMG_9419.jpeg', './img_9419.jpeg', './IMG_9419.jpg', './yuz.jpeg'];
+  let idx = 0;
+  function tryNext() {
+    if (idx >= candidates.length) return;
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => {
+      const t = new THREE.Texture(img);
+      t.colorSpace = THREE.SRGBColorSpace;
+      t.needsUpdate = true;
+      faceTexture = t;
+      faceListeners.forEach((fn) => fn(t));
+    };
+    img.onerror = tryNext;
+    img.src = candidates[idx++];
+  }
+  tryNext();
 })();
 
 // ---------- HARİTA ----------
@@ -183,10 +190,24 @@ const faceListeners = new Set();
 // ---------- KARAKTER + ŞAPKA ÖZELLEŞTİRME ----------
 function buildHandWeapon(weaponId) {
   const g = new THREE.Group();
-  const len = weaponId === 'akm' ? 0.58 : 0.28;
+  if (weaponId === 'knife') {
+    const hilt = new THREE.Mesh(
+      new THREE.BoxGeometry(0.032, 0.032, 0.075),
+      new THREE.MeshStandardMaterial({ color: 0x18181b, roughness: 0.75 })
+    );
+    hilt.position.set(0, 0, 0.03);
+    const blade = new THREE.Mesh(
+      new THREE.BoxGeometry(0.018, 0.032, 0.145),
+      new THREE.MeshStandardMaterial({ color: 0xe2e8f0, metalness: 0.9, roughness: 0.2 })
+    );
+    blade.position.set(0, 0, 0.135);
+    g.add(hilt, blade);
+    return g;
+  }
+  const len = weaponId === 'akm' ? 0.56 : 0.28;
   const m = new THREE.Mesh(
     new THREE.BoxGeometry(0.07, 0.09, len),
-    new THREE.MeshStandardMaterial({ color: weaponId === 'knife' ? 0xe2e8f0 : 0x1e293b, metalness: 0.75, roughness: 0.3 })
+    new THREE.MeshStandardMaterial({ color: 0x1e293b, metalness: 0.75, roughness: 0.3 })
   );
   m.position.set(0, 0, len * 0.5);
   g.add(m);
@@ -304,7 +325,7 @@ ensureHatPicker();
 
 function applyGentleAimAssist() {
   if (!hud.settings?.aimAssist) return;
-  let bestYaw = null, bestPitch = null, bestAngle = 0.14; // Çok dar koni
+  let bestYaw = null, bestPitch = null, bestAngle = 0.14;
   const camPos = camera.position;
   const dir = new THREE.Vector3();
   remotePlayers.forEach((rp) => {
@@ -324,7 +345,7 @@ function applyGentleAimAssist() {
     if (ang < bestAngle) { bestAngle = ang; bestYaw = dYaw; bestPitch = dPitch; }
   });
   if (bestYaw !== null) {
-    player.yaw += bestYaw * 0.035; // Çok hafif çekme
+    player.yaw += bestYaw * 0.035;
     player.pitch = Math.max(-1.5, Math.min(1.5, player.pitch + bestPitch * 0.035));
   }
 }
@@ -367,11 +388,12 @@ function upsertRemote(key, d) {
   }
   if (Array.isArray(d.pos)) {
     const np = new THREE.Vector3(...d.pos);
+    const gy = collision?.sampleGround?.(np, mapMeshes);
+    if (gy !== null && np.y > gy + 0.15) np.y = gy;
     rp.speed = np.distanceTo(rp.lastPos) / 0.07;
     rp.lastPos.copy(np);
     rp.mesh.position.copy(np);
   }
-  // Karşı tarafın yüzü/göğsü sana dönük olsun
   rp.mesh.rotation.y = (Number(d.yaw) || 0) + Math.PI;
   syncPlayerListUI();
 }
