@@ -1,4 +1,4 @@
-// main.js — Box yok, ayrı idle/walk/run GLB, spawn takılma fix, zıplama ileri itme, karşıda silah + ateş sesi
+// main.js — Eklemli karakter (GLB yedeği + zorunlu açma seçeneği), garanti silah sesi, sağ elde silah, Host oda kontrolü
 
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
@@ -7,12 +7,16 @@ import { AudioManager } from './audio.js';
 import { WeaponSystem, WEAPON_CONFIG } from './weapons.js';
 import { HUD } from './ui-hud.js';
 
+const FORCE_PROCEDURAL_CHAR = false; // true yaparsan GLB yerine hep eklemli karakter kullanır
+
 window.addEventListener('error', (e) => {
-  const loc = e.filename ? ` (${e.filename.split('/').pop()}:${e.lineno || 0})` : '';
-  HUD.showError('Hata: ' + (e.message || 'Script error.') + loc);
+  const msg = e?.message || 'Script error.';
+  const file = e?.filename ? e.filename.split('/').pop() : '';
+  const line = e?.lineno ? `:${e.lineno}` : '';
+  HUD.showError(`Hata: ${msg}${file ? ` (${file}${line})` : ''}`);
 });
 window.addEventListener('unhandledrejection', (e) => {
-  HUD.showError('Promise hatası: ' + (e.reason?.message || e.reason));
+  HUD.showError('Promise hatası: ' + (e.reason?.message || e.reason || 'Bilinmeyen'));
 });
 document.getElementById('error-close')?.addEventListener('click', () => {
   document.getElementById('error-banner')?.classList.add('hidden');
@@ -27,18 +31,19 @@ renderer.toneMapping = THREE.ACESFilmicToneMapping;
 
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x87a9c9);
-scene.fog = new THREE.Fog(0x87a9c9, 25, 75);
+scene.fog = new THREE.Fog(0x87a9c9, 28, 82);
 
 const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.05, 140);
 camera.rotation.order = 'YXZ';
 scene.add(camera);
 
-const hemi = new THREE.HemisphereLight(0xffffff, 0x334455, 1.2);
+const hemi = new THREE.HemisphereLight(0xffffff, 0x334455, 1.25);
 scene.add(hemi);
-const sun = new THREE.DirectionalLight(0xffffff, 1.75);
+const sun = new THREE.DirectionalLight(0xffffff, 1.8);
 sun.position.set(30, 50, 20);
 scene.add(sun);
 
+// Hava parçacıkları
 const weatherPoints = new THREE.Points(
   new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(new Float32Array(1200 * 3), 3)),
   new THREE.PointsMaterial({ color: 0xdbeafe, size: 0.14, transparent: true, opacity: 0.75 })
@@ -50,7 +55,7 @@ let weatherMode = 'clear';
 function applyWeather(mode) {
   weatherMode = mode;
   const presets = {
-    clear:   { bg: 0x87a9c9, fogNear: 28, fogFar: 80, sun: 1.75, hemi: 1.2,  pColor: 0xdbeafe, pSize: 0.14, rain: false },
+    clear:   { bg: 0x87a9c9, fogNear: 28, fogFar: 82, sun: 1.8,  hemi: 1.25, pColor: 0xdbeafe, pSize: 0.14, rain: false },
     morning: { bg: 0xf4c095, fogNear: 24, fogFar: 75, sun: 1.5,  hemi: 1.1,  pColor: 0xffffff, pSize: 0.12, rain: false },
     evening: { bg: 0x2b2d42, fogNear: 16, fogFar: 55, sun: 0.65, hemi: 0.65, pColor: 0xffaa66, pSize: 0.12, rain: false },
     rain:    { bg: 0x475569, fogNear: 14, fogFar: 48, sun: 0.55, hemi: 0.7,  pColor: 0x93c5fd, pSize: 0.18, rain: true },
@@ -137,6 +142,120 @@ let collision = new CollisionSystem(scene, [], null, player.respawnY);
 let mapMeshes = [];
 let mapLoaded = false;
 
+// ---------- GARANTİ SES MOTORU ----------
+const audio = new AudioManager();
+let fallbackAudioCtx = null;
+let glockBuffer = null;
+let globalVolume = 0.8;
+
+function unlockAudio() {
+  try {
+    if (audio?.ctx && audio.ctx.state === 'suspended') audio.ctx.resume().catch(() => {});
+    if (audio?.context && audio.context.state === 'suspended') audio.context.resume().catch(() => {});
+  } catch (e) {}
+  try {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return;
+    if (!fallbackAudioCtx) fallbackAudioCtx = new AC();
+    if (fallbackAudioCtx.state === 'suspended') fallbackAudioCtx.resume().catch(() => {});
+    if (!glockBuffer) {
+      fetch('./glockses.mp3')
+        .then((r) => (r.ok ? r.arrayBuffer() : null))
+        .then((ab) => (ab ? fallbackAudioCtx.decodeAudioData(ab) : null))
+        .then((buf) => { glockBuffer = buf; })
+        .catch(() => {});
+    }
+  } catch (e) {}
+}
+
+window.addEventListener('pointerdown', unlockAudio, { passive: true });
+window.addEventListener('touchstart', unlockAudio, { passive: true });
+
+function playSynthGun(kind, volScale = 1) {
+  unlockAudio();
+  const vol = Math.max(0, Math.min(1, globalVolume * volScale));
+  if (vol <= 0.001) return;
+
+  if (kind === 'glock' && glockBuffer && fallbackAudioCtx) {
+    try {
+      const src = fallbackAudioCtx.createBufferSource();
+      const g = fallbackAudioCtx.createGain();
+      src.buffer = glockBuffer;
+      g.gain.value = vol;
+      src.connect(g);
+      g.connect(fallbackAudioCtx.destination);
+      src.start();
+      return;
+    } catch (e) {}
+  }
+
+  try {
+    const ctx = fallbackAudioCtx;
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    if (kind === 'knife') {
+      const o = ctx.createOscillator(), g = ctx.createGain();
+      o.type = 'triangle';
+      o.frequency.setValueAtTime(560, now);
+      o.frequency.exponentialRampToValueAtTime(140, now + 0.11);
+      g.gain.setValueAtTime(0.22 * vol, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
+      o.connect(g); g.connect(ctx.destination);
+      o.start(now); o.stop(now + 0.12);
+      return;
+    }
+    const len = kind === 'akm' ? 0.16 : 0.11;
+    const buf = ctx.createBuffer(1, Math.floor(ctx.sampleRate * len), ctx.sampleRate);
+    const data = buf.getChannelData(0);
+    for (let i = 0; i < data.length; i++) {
+      data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (data.length * 0.25));
+    }
+    const noise = ctx.createBufferSource();
+    noise.buffer = buf;
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(kind === 'akm' ? 1400 : 2200, now);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.55 * vol, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + len);
+    noise.connect(filter); filter.connect(g); g.connect(ctx.destination);
+    noise.start(now);
+  } catch (e) {}
+}
+
+function playGunSound(weaponId, volScale = 1) {
+  try {
+    if (weaponId === 'knife') {
+      if (typeof audio.playKnife === 'function') audio.playKnife();
+      else playSynthGun('knife', volScale);
+      return;
+    }
+    if (weaponId === 'akm') {
+      if (typeof audio.playAKM === 'function') audio.playAKM();
+      else playSynthGun('akm', volScale);
+      return;
+    }
+    if (typeof audio.playGlock === 'function') audio.playGlock();
+    else playSynthGun('glock', volScale);
+  } catch (e) {
+    playSynthGun(weaponId, volScale);
+  }
+}
+
+window.__fpsAudio = {
+  setVolume: (v) => {
+    globalVolume = v;
+    try { audio.setVolume?.(v); } catch (e) {}
+  }
+};
+
+function playRemoteWeaponSound(weaponId, fromPos) {
+  const dist = Array.isArray(fromPos) ? camera.position.distanceTo(new THREE.Vector3(...fromPos)) : 5;
+  const atten = Math.max(0.15, Math.min(1, 1 - dist / 45));
+  playGunSound(weaponId, atten);
+}
+
+// ---------- KARAKTER & HARİTA YÜKLEME ----------
 const loader = new GLTFLoader();
 const animLibrary = { idle: null, walk: null, run: null };
 let sharedCharScene = null;
@@ -152,6 +271,7 @@ async function tryLoadGLB(paths) {
 }
 
 (async function loadCharAssets() {
+  if (FORCE_PROCEDURAL_CHAR) return;
   const idleGltf = await tryLoadGLB(['./character.glb', './Game/character.glb']);
   if (idleGltf) {
     sharedCharScene = idleGltf.scene;
@@ -159,7 +279,6 @@ async function tryLoadGLB(paths) {
   }
   const walkGltf = await tryLoadGLB(['./walk.glb', './Game/walk.glb']);
   if (walkGltf?.animations?.length) animLibrary.walk = walkGltf.animations[0];
-
   const runGltf = await tryLoadGLB(['./run.glb', './Game/run.glb']);
   if (runGltf?.animations?.length) animLibrary.run = runGltf.animations[0];
 })();
@@ -238,18 +357,9 @@ function createBaseMarker(team, pos) {
     ground.rotation.x = -Math.PI / 2;
     scene.add(ground);
     mapMeshes.push(ground);
-    const colliders = [];
-    for (let i = 0; i < 8; i++) {
-      const box = new THREE.Mesh(new THREE.BoxGeometry(2, 2.5, 2), new THREE.MeshStandardMaterial({ color: 0x887766 }));
-      const a = (i / 8) * Math.PI * 2;
-      box.position.set(Math.cos(a) * 8, 1.25, Math.sin(a) * 8);
-      scene.add(box);
-      mapMeshes.push(box);
-      colliders.push(new THREE.Box3().setFromObject(box));
-    }
     collision = new CollisionSystem(
       scene,
-      colliders,
+      [],
       { min: new THREE.Vector3(-28, -5, -28), max: new THREE.Vector3(28, 20, 28) },
       player.respawnY
     );
@@ -264,33 +374,91 @@ function createBaseMarker(team, pos) {
   }
 })();
 
-// ---------- KARAKTER + SAĞ EL SİLAH + IDLE/WALK/RUN GLB (BOX YOK) ----------
+// ---------- EKLEMİ KARAKTER + SAĞ EL SİLAH ----------
 function buildHandWeaponMesh(weaponId) {
   const g = new THREE.Group();
-  const col = weaponId === 'knife' ? 0xe2e8f0 : weaponId === 'akm' ? 0x334155 : 0x1e293b;
-  const len = weaponId === 'knife' ? 0.26 : weaponId === 'akm' ? 0.64 : 0.32;
+  const isKnife = weaponId === 'knife';
+  const isAK = weaponId === 'akm';
+  const col = isKnife ? 0xe2e8f0 : isAK ? 0x334155 : 0x1e293b;
+  const len = isKnife ? 0.24 : isAK ? 0.62 : 0.30;
   const body = new THREE.Mesh(
-    new THREE.BoxGeometry(0.065, 0.08, len),
-    new THREE.MeshStandardMaterial({ color: col, metalness: 0.72, roughness: 0.28 })
+    new THREE.BoxGeometry(0.06, 0.075, len),
+    new THREE.MeshStandardMaterial({ color: col, metalness: 0.75, roughness: 0.28 })
   );
   body.position.set(0, 0, len * 0.45);
   g.add(body);
+  if (isAK) {
+    const stock = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.09, 0.2), new THREE.MeshStandardMaterial({ color: 0x7c4a21, roughness: 0.7 }));
+    stock.position.set(0, -0.02, -0.08);
+    g.add(stock);
+  }
   return g;
+}
+
+function buildArticulatedCharacter(team) {
+  const group = new THREE.Group();
+  const primary = team === 'blue' ? 0x1d4ed8 : 0xb91c1c;
+  const vest = team === 'blue' ? 0x0f172a : 0x27272a;
+  const skin = 0xd9a77e;
+
+  const bodyMat = new THREE.MeshStandardMaterial({ color: primary, roughness: 0.6 });
+  const vestMat = new THREE.MeshStandardMaterial({ color: vest, roughness: 0.75 });
+  const skinMat = new THREE.MeshStandardMaterial({ color: skin, roughness: 0.65 });
+
+  // Gövde + Taktik Yelek + Sırt Çantası
+  const torso = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.66, 0.26), bodyMat);
+  torso.position.set(0, 1.08, 0);
+  const chest = new THREE.Mesh(new THREE.BoxGeometry(0.53, 0.42, 0.3), vestMat);
+  chest.position.set(0, 1.15, 0);
+  const pack = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.44, 0.16), vestMat);
+  pack.position.set(0, 1.14, -0.2);
+  group.add(torso, chest, pack);
+
+  // Kafa + Kask
+  const headPivot = new THREE.Group();
+  headPivot.position.set(0, 1.46, 0);
+  const head = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.28, 0.28), skinMat);
+  head.position.set(0, 0.14, 0);
+  const helmet = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.18, 0.32), vestMat);
+  helmet.position.set(0, 0.24, 0);
+  headPivot.add(head, helmet);
+  group.add(headPivot);
+
+  // Eklemli Bacaklar
+  const legLPivot = new THREE.Group(); legLPivot.position.set(-0.14, 0.74, 0);
+  const legL = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.72, 0.2), bodyMat); legL.position.y = -0.36;
+  legLPivot.add(legL);
+
+  const legRPivot = new THREE.Group(); legRPivot.position.set(0.14, 0.74, 0);
+  const legR = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.72, 0.2), bodyMat); legR.position.y = -0.36;
+  legRPivot.add(legR);
+  group.add(legLPivot, legRPivot);
+
+  // Eklemli Kollar
+  const armLPivot = new THREE.Group(); armLPivot.position.set(-0.34, 1.36, 0);
+  const armL = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.56, 0.16), bodyMat); armL.position.y = -0.26;
+  armLPivot.add(armL);
+
+  const armRPivot = new THREE.Group(); armRPivot.position.set(0.34, 1.36, 0);
+  const armR = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.56, 0.16), bodyMat); armR.position.y = -0.26;
+  armRPivot.add(armR);
+  group.add(armLPivot, armRPivot);
+
+  return { group, headPivot, legLPivot, legRPivot, armLPivot, armRPivot };
 }
 
 function createTeamCharacter(team, weaponId = 'glock') {
   const root = new THREE.Group();
   const tint = team === 'blue' ? 0x2563eb : 0xdc2626;
-
-  let mixer = null, rightHandBone = null, legL = null, legR = null, armR = null;
+  let mixer = null, rightHandBone = null, rig = null;
   const actions = {};
 
-  if (sharedCharScene) {
+  if (!FORCE_PROCEDURAL_CHAR && sharedCharScene) {
     const model = sharedCharScene.clone(true);
     model.traverse((o) => {
       if (o.isMesh) {
         o.material = o.material.clone();
-        o.material.color.lerp(new THREE.Color(tint), 0.32);
+        o.material.color.lerp(new THREE.Color(tint), 0.28);
       }
       if (o.isBone && /hand.*r|r.*hand|righthand|mixamorigrighthand/i.test(o.name)) {
         rightHandBone = o;
@@ -309,26 +477,19 @@ function createTeamCharacter(team, weaponId = 'glock') {
     const startAct = actions.idle || actions.walk || actions.run;
     if (startAct) startAct.play();
   } else {
-    const fillMat = new THREE.MeshStandardMaterial({ color: tint, roughness: 0.55 });
-    const addPart = (w, h, d, x, y, z) => {
-      const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), fillMat);
-      m.position.set(x, y, z);
-      root.add(m);
-      return m;
-    };
-    addPart(0.46, 0.65, 0.24, 0, 1.05, 0);
-    addPart(0.26, 0.26, 0.26, 0, 1.56, 0);
-    legL = addPart(0.16, 0.66, 0.18, -0.12, 0.33, 0);
-    legR = addPart(0.16, 0.66, 0.18, 0.12, 0.33, 0);
-    armR = addPart(0.14, 0.52, 0.14, 0.32, 1.12, 0);
+    rig = buildArticulatedCharacter(team);
+    root.add(rig.group);
   }
 
   const handSlot = new THREE.Group();
   handSlot.add(buildHandWeaponMesh(weaponId));
   if (rightHandBone) {
     rightHandBone.add(handSlot);
+  } else if (rig) {
+    handSlot.position.set(0, -0.46, 0.08);
+    rig.armRPivot.add(handSlot);
   } else {
-    handSlot.position.set(0.36, 1.12, 0.08);
+    handSlot.position.set(0.36, 1.12, 0.14);
     root.add(handSlot);
   }
 
@@ -336,7 +497,7 @@ function createTeamCharacter(team, weaponId = 'glock') {
   hitBoxMesh.position.set(0, 0.92, 0);
   root.add(hitBoxMesh);
 
-  root.userData = { team, weaponId, handSlot, legL, legR, armR, mixer, actions, activeAnim: 'idle' };
+  root.userData = { team, weaponId, handSlot, rig, mixer, actions, activeAnim: 'idle' };
   scene.add(root);
   return root;
 }
@@ -360,53 +521,23 @@ function switchCharacterAnim(charRoot, name) {
 }
 
 function updateCharacterVisuals(charRoot, dt, speed) {
-  const { legL, legR, armR, mixer } = charRoot.userData;
+  const { rig, mixer } = charRoot.userData;
   const animState = speed > 5.2 ? 'run' : speed > 0.4 ? 'walk' : 'idle';
   switchCharacterAnim(charRoot, animState);
   if (mixer) mixer.update(dt);
 
-  const t = performance.now() * (speed > 5.2 ? 0.016 : 0.01);
-  const amp = speed > 0.4 ? (speed > 5.2 ? 0.75 : 0.45) : 0;
-  if (legL && legR) {
-    legL.rotation.x = Math.sin(t) * amp;
-    legR.rotation.x = -Math.sin(t) * amp;
+  if (rig) {
+    const t = performance.now() * (speed > 5.2 ? 0.016 : 0.01);
+    const amp = speed > 0.4 ? (speed > 5.2 ? 0.78 : 0.46) : 0;
+    rig.legLPivot.rotation.x = Math.sin(t) * amp;
+    rig.legRPivot.rotation.x = -Math.sin(t) * amp;
+    rig.armLPivot.rotation.x = -0.35 - Math.sin(t) * amp * 0.35;
+    rig.armRPivot.rotation.x = -1.05 - Math.sin(t) * amp * 0.15;
+    rig.headPivot.rotation.y = Math.sin(t * 0.25) * 0.08;
   }
-  if (armR) armR.rotation.x = -0.85 - Math.sin(t) * amp * 0.2;
 }
 
-// ---------- SES & HUD & SİLAHLAR ----------
-const audio = new AudioManager();
-if (!audio.playKnife) {
-  audio.playKnife = () => {
-    try {
-      const ctx = audio.ctx || (window.AudioContext && new AudioContext());
-      if (!ctx) return;
-      const o = ctx.createOscillator(), g = ctx.createGain();
-      o.type = 'triangle';
-      o.frequency.setValueAtTime(520, ctx.currentTime);
-      o.frequency.exponentialRampToValueAtTime(140, ctx.currentTime + 0.11);
-      g.gain.setValueAtTime(0.18, ctx.currentTime);
-      g.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.12);
-      o.connect(g);
-      g.connect(ctx.destination);
-      o.start();
-      o.stop(ctx.currentTime + 0.12);
-    } catch (e) {}
-  };
-}
-window.__fpsAudio = audio;
-
-function playRemoteWeaponSound(weaponId, fromPos) {
-  const dist = Array.isArray(fromPos) ? camera.position.distanceTo(new THREE.Vector3(...fromPos)) : 5;
-  const prevVol = audio.volume ?? 0.8;
-  const atten = Math.max(0.08, Math.min(1, 1 - dist / 45));
-  audio.setVolume?.(prevVol * atten);
-  if (weaponId === 'knife') audio.playKnife?.();
-  else if (weaponId === 'akm') audio.playAKM?.() || audio.playGun?.('akm');
-  else audio.playGlock?.() || audio.playGun?.('glock');
-  audio.setVolume?.(prevVol);
-}
-
+// ---------- HUD & SİLAHLAR ----------
 const hud = new HUD();
 window.__fpsUI = hud;
 
@@ -646,6 +777,7 @@ weapons.onHitScan = (cfg) => {
 function triggerLocalShoot(nowSec) {
   const inst = weapons.getCurrent();
   if (weapons.tryShoot(nowSec) && inst) {
+    playGunSound(inst.id, 1);
     hud.updateAmmo(inst.cfg.isMelee ? '∞' : inst.ammo, inst.cfg.isMelee ? '∞' : inst.maxAmmo);
     player.pitch += inst.cfg.recoilPitch;
     player.yaw += (Math.random() - 0.5) * inst.cfg.recoilYaw * 2;
@@ -833,6 +965,7 @@ window.addEventListener('resize', () => {
   renderer.setSize(window.innerWidth, window.innerHeight);
 });
 
+globalVolume = hud.settings?.volume ?? 0.8;
 hud.updateTeamScores(0, 0, matchState.targetScore);
 applyQuality(hud.settings?.quality || 'medium');
 applyWeather(hud.settings?.weather || 'clear');
