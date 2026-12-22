@@ -1,30 +1,16 @@
-// --- OYUN AYARLARI VE KAYIT (LOCALSTORAGE) ---
-const defaultSettings = {
-    controlType: 'arrows',
-    sensitivity: 1.0,
-    volume: 0.8,
-    layout: 'default'
-};
-
-const defaultMod = {
-    carIndex: 0,
-    color: '#e63946',
-    plate: '77 YLV 77',
-    height: 0,
-    exhaust: 'stock',
-    audio: 'stock'
-};
+// --- AYARLAR VE KAYIT ---
+const defaultSettings = { controlType: 'arrows', sensitivity: 1.0, volume: 0.8, layout: 'default' };
+const defaultMod = { carIndex: 0, color: '#e63946', plate: '77 YLV 77', height: 0, exhaust: 'stock', audio: 'stock' };
 
 let settings = JSON.parse(localStorage.getItem('yl_settings')) || defaultSettings;
 let carMod = JSON.parse(localStorage.getItem('yl_carMod')) || defaultMod;
 
-// Mevcut araç listesi (İlerde yeni .glb ekleyebilirsin)
 const carList = [
     { name: 'Araç 1 (car.glb)', file: 'car.glb' },
     { name: 'Araç 2 (Yedek - car.glb)', file: 'car.glb' }
 ];
 
-// --- SES SİSTEMİ (akü.mp3, gaz.mp3, kesici.mp3) ---
+// --- SESLER ---
 const sfxAku = new Audio('akü.mp3');
 const sfxGaz = new Audio('gaz.mp3');
 const sfxKesici = new Audio('kesici.mp3');
@@ -37,45 +23,44 @@ function updateVolume() {
 }
 updateVolume();
 
-// --- THREE.JS SAHNE KURULUMU ---
+// --- THREE.JS SAHNE ---
 const container = document.getElementById('game-container');
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x87ceeb);
-scene.fog = new THREE.Fog(0x87ceeb, 40, 220);
+scene.fog = new THREE.Fog(0x87ceeb, 80, 420);
 
-const camera = new THREE.PerspectiveCamera(65, window.innerWidth / window.innerHeight, 0.1, 500);
+const camera = new THREE.PerspectiveCamera(65, window.innerWidth / window.innerHeight, 0.1, 1000);
 const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
 renderer.shadowMap.enabled = true;
 container.appendChild(renderer.domElement);
 
-// Işıklar
-const ambientLight = new THREE.AmbientLight(0xffffff, 0.7);
-scene.add(ambientLight);
+scene.add(new THREE.AmbientLight(0xffffff, 0.75));
 const dirLight = new THREE.DirectionalLight(0xffffff, 0.9);
-dirLight.position.set(50, 80, 50);
+dirLight.position.set(60, 100, 60);
 dirLight.castShadow = true;
 scene.add(dirLight);
 
-// --- OYUN NESNELERİ VE DURUMLARI ---
+// --- NESNELER ---
 let carModel = new THREE.Group();
-let roadModel = null;
-let playerModel = new THREE.Group(); // Karakter (idle.glb / walk.glb gelene kadar placeholder)
-let playerMixer = null;
-let idleAction = null, walkAction = null;
+let roadChunks = [];
+let roadChunkLength = 80;
+let roadTemplate = null;
+let playerModel = new THREE.Group();
+let playerMixer = null, idleAction = null, walkAction = null;
 
 scene.add(carModel);
 scene.add(playerModel);
 
-// Karakter geçici görünümü (idle.glb ve walk.glb eklenene kadar)
-const dummyGeo = new THREE.CapsuleGeometry ? new THREE.CapsuleGeometry(0.4, 1.0, 4, 8) : new THREE.BoxGeometry(0.6, 1.7, 0.4);
+const dummyGeo = new THREE.BoxGeometry(0.6, 1.7, 0.4);
 const dummyMat = new THREE.MeshStandardMaterial({ color: 0x00b4d8 });
 const dummyPlayer = new THREE.Mesh(dummyGeo, dummyMat);
-dummyPlayer.position.y = 0.9;
+dummyPlayer.position.y = 0.85;
 playerModel.add(dummyPlayer);
 playerModel.visible = false;
 
-// Fizik & Kontrol Değişkenleri
+// --- DURUMLAR ---
 let isPlaying = false;
 let isInCar = true;
 let engineOn = false;
@@ -83,74 +68,122 @@ let speed = 0;
 let carAngle = 0;
 let playerAngle = 0;
 let baseCarY = 0;
+let gameReady = false;
 
-// Görünmez Bariyer Sınırları (City dışına düşmemek için)
-const BOUNDARY_LIMIT = 95;
-
-// Turbo Sistemi (20 sn aktif, 60 sn bekleme)
-let turboActive = false;
-let turboCooldown = false;
-let turboTimer = 0;
-
-// Tuş Durumları
+const BOUNDARY_LIMIT = 450;
+let turboActive = false, turboCooldown = false, turboTimer = 0;
 const input = { left: false, right: false, gas: false, brake: false, kesici: false };
 
-// --- MODEL YÜKLEME ---
-const loader = new THREE.GLTFLoader();
-let loadedCount = 0;
-const totalToLoad = 2;
+// --- YÜKLEME EKRANI KORUMASI ---
+function finishLoading(msg) {
+    if (gameReady) return;
+    gameReady = true;
+    document.getElementById('progress-fill').style.width = '100%';
+    document.getElementById('loading-text').innerText = msg || 'Hazır!';
+    setTimeout(() => {
+        document.getElementById('loading-screen').classList.add('hidden');
+        document.getElementById('main-menu').classList.remove('hidden');
+        applyCarMod();
+    }, 250);
+}
 
-function checkLoadProgress() {
-    loadedCount++;
-    const pct = Math.min(100, Math.round((loadedCount / totalToLoad) * 100));
-    document.getElementById('progress-fill').style.width = pct + '%';
-    if (loadedCount >= totalToLoad) {
-        setTimeout(() => {
-            document.getElementById('loading-screen').classList.add('hidden');
-            document.getElementById('main-menu').classList.remove('hidden');
-            applyCarMod();
-        }, 400);
+// 4 saniye sonra hala takılıysa "BEKLEMEDEN GEÇ" butonu çıkar, 8 saniyede otomatik açar
+const skipBtn = document.getElementById('btn-force-skip');
+skipBtn.onclick = () => finishLoading('Hızlı açıldı');
+setTimeout(() => { if (!gameReady) skipBtn.classList.remove('hidden'); }, 4000);
+setTimeout(() => { if (!gameReady) finishLoading('Zaman aşımı, menü açıldı'); }, 8000);
+
+// --- SONSUZ YOL (ROAD CHUNK) SİSTEMİ ---
+function buildFallbackRoadTile() {
+    const g = new THREE.Group();
+    const asphalt = new THREE.Mesh(
+        new THREE.PlaneGeometry(40, roadChunkLength),
+        new THREE.MeshStandardMaterial({ color: 0x262b34 })
+    );
+    asphalt.rotation.x = -Math.PI / 2;
+    g.add(asphalt);
+
+    const lineGeo = new THREE.PlaneGeometry(0.4, 6);
+    const lineMat = new THREE.MeshBasicMaterial({ color: 0xffd166 });
+    for (let z = -roadChunkLength / 2 + 6; z < roadChunkLength / 2; z += 14) {
+        const line = new THREE.Mesh(lineGeo, lineMat);
+        line.rotation.x = -Math.PI / 2;
+        line.position.set(0, 0.03, z);
+        g.add(line);
+    }
+    return g;
+}
+
+function initInfiniteRoad(templateObj) {
+    roadChunks.forEach(c => scene.remove(c));
+    roadChunks = [];
+
+    const box = new THREE.Box3().setFromObject(templateObj);
+    const sizeZ = box.max.z - box.min.z;
+    roadChunkLength = (sizeZ > 10 && sizeZ < 1000) ? sizeZ : 80;
+
+    // 7 parça ardışık yol oluştur (hem ileri hem geri uzar)
+    for (let i = -3; i <= 3; i++) {
+        const chunk = templateObj.clone(true);
+        chunk.position.z = i * roadChunkLength;
+        scene.add(chunk);
+        roadChunks.push(chunk);
     }
 }
 
-// road.glb yükle
+function updateInfiniteRoad(focusZ) {
+    if (roadChunks.length === 0) return;
+    const halfSpan = (roadChunks.length * roadChunkLength) / 2;
+
+    roadChunks.forEach(chunk => {
+        if (chunk.position.z - focusZ > halfSpan) {
+            chunk.position.z -= roadChunks.length * roadChunkLength;
+        } else if (focusZ - chunk.position.z > halfSpan) {
+            chunk.position.z += roadChunks.length * roadChunkLength;
+        }
+    });
+}
+
+// --- GLTF YÜKLEME ---
+const loader = new THREE.GLTFLoader();
+let loadedTasks = 0;
+
+function taskDone(stepText) {
+    loadedTasks++;
+    const pct = Math.min(95, Math.round((loadedTasks / 2) * 95));
+    document.getElementById('progress-fill').style.width = pct + '%';
+    document.getElementById('loading-text').innerText = stepText;
+    if (loadedTasks >= 2) finishLoading('Hazır!');
+}
+
 loader.load('road.glb', (gltf) => {
-    roadModel = gltf.scene;
-    scene.add(roadModel);
-    checkLoadProgress();
-}, undefined, (err) => {
-    console.warn('road.glb bulunamadı, geçici zemin oluşturuluyor.', err);
-    const ground = new THREE.Mesh(
-        new THREE.PlaneGeometry(200, 200),
-        new THREE.MeshStandardMaterial({ color: 0x2c303a })
-    );
-    ground.rotation.x = -Math.PI / 2;
-    scene.add(ground);
-    checkLoadProgress();
+    roadTemplate = gltf.scene;
+    initInfiniteRoad(roadTemplate);
+    taskDone('road.glb yüklendi (sonsuz yol aktif)');
+}, undefined, () => {
+    roadTemplate = buildFallbackRoadTile();
+    initInfiniteRoad(roadTemplate);
+    taskDone('Yedek yol aktif');
 });
 
-// car.glb yükle
 function loadCar(fileName) {
     while (carModel.children.length > 0) carModel.remove(carModel.children[0]);
     loader.load(fileName, (gltf) => {
-        const mesh = gltf.scene;
-        carModel.add(mesh);
+        carModel.add(gltf.scene);
         applyCarMod();
-        if (loadedCount < totalToLoad) checkLoadProgress();
-    }, undefined, (err) => {
-        console.warn('car.glb bulunamadı, geçici araç oluşturuluyor.', err);
+        if (!gameReady) taskDone('car.glb yüklendi');
+    }, undefined, () => {
         const box = new THREE.Mesh(
-            new THREE.BoxGeometry(2, 1, 4.2),
+            new THREE.BoxGeometry(2.1, 1.1, 4.4),
             new THREE.MeshStandardMaterial({ color: carMod.color })
         );
-        box.position.y = 0.5;
+        box.position.y = 0.6;
         carModel.add(box);
-        if (loadedCount < totalToLoad) checkLoadProgress();
+        if (!gameReady) taskDone('Yedek araç aktif');
     });
 }
 loadCar(carList[carMod.carIndex].file);
 
-// İlerde idle.glb ve walk.glb eklendiğinde burası otomatik çalışacak
 function loadCharacterGLB() {
     loader.load('idle.glb', (gltf) => {
         playerModel.remove(dummyPlayer);
@@ -160,30 +193,28 @@ function loadCharacterGLB() {
             idleAction = playerMixer.clipAction(gltf.animations[0]);
             idleAction.play();
         }
-    }, undefined, () => { /* Henüz eklenmedi */ });
+    }, undefined, () => {});
 
     loader.load('walk.glb', (gltf) => {
         if (playerMixer && gltf.animations.length > 0) {
             walkAction = playerMixer.clipAction(gltf.animations[0]);
         }
-    }, undefined, () => { /* Henüz eklenmedi */ });
+    }, undefined, () => {});
 }
 loadCharacterGLB();
 
-// --- MODİFİYE UYGULAMA ---
+// --- MODİFİYE ---
 function applyCarMod() {
     carModel.traverse((child) => {
         if (child.isMesh && child.material && child.material.color) {
-            // Araç gövde rengini uygula
             child.material.color.set(carMod.color);
         }
     });
-    // Basıklık / Alçaklık
-    carModel.position.y = baseCarY + parseFloat(carMod.height);
+    carModel.position.y = baseCarY + parseFloat(carMod.height || 0);
     document.getElementById('hud-plate').innerText = carMod.plate;
 }
 
-// --- MENÜ ETKİLEŞİMLERİ ---
+// --- MENÜLER ---
 function showScreen(id) {
     document.querySelectorAll('.screen').forEach(s => s.classList.add('hidden'));
     document.getElementById('hud').classList.add('hidden');
@@ -219,7 +250,6 @@ document.getElementById('btn-settings').onclick = () => {
 };
 document.getElementById('btn-back-settings').onclick = () => showScreen('main-menu');
 
-// Araç Değiştirme Okları
 document.getElementById('btn-prev-car').onclick = () => {
     carMod.carIndex = (carMod.carIndex - 1 + carList.length) % carList.length;
     document.getElementById('car-name').innerText = carList[carMod.carIndex].name;
@@ -231,7 +261,6 @@ document.getElementById('btn-next-car').onclick = () => {
     loadCar(carList[carMod.carIndex].file);
 };
 
-// Modifiye Kaydet
 document.getElementById('btn-save-mod').onclick = () => {
     carMod.color = document.getElementById('mod-color').value;
     carMod.plate = document.getElementById('mod-plate').value || '77 YLV 77';
@@ -243,13 +272,8 @@ document.getElementById('btn-save-mod').onclick = () => {
     alert('Modifiye kaydedildi!');
 };
 
-// Ayarları Kaydet & Uygula
-document.getElementById('set-sensitivity').oninput = (e) => {
-    document.getElementById('val-sens').innerText = e.target.value;
-};
-document.getElementById('set-volume').oninput = (e) => {
-    document.getElementById('val-vol').innerText = '%' + Math.round(e.target.value * 100);
-};
+document.getElementById('set-sensitivity').oninput = (e) => { document.getElementById('val-sens').innerText = e.target.value; };
+document.getElementById('set-volume').oninput = (e) => { document.getElementById('val-vol').innerText = '%' + Math.round(e.target.value * 100); };
 
 function applySettings() {
     updateVolume();
@@ -277,7 +301,7 @@ document.getElementById('btn-save-settings').onclick = () => {
     showScreen('main-menu');
 };
 
-// --- ARAÇ ÇALIŞTIRMA (akü.mp3) & İN / BİN ---
+// --- MARŞ & İN/BİN ---
 document.getElementById('btn-engine').onclick = () => {
     engineOn = !engineOn;
     if (engineOn) {
@@ -292,21 +316,14 @@ document.getElementById('btn-engine').onclick = () => {
 
 document.getElementById('btn-exit-enter').onclick = () => {
     if (isInCar) {
-        // Arabadan İn (Vice City stili)
         isInCar = false;
         speed = 0;
         playerModel.visible = true;
-        playerModel.position.set(
-            carModel.position.x + Math.cos(carAngle) * 2.5,
-            0,
-            carModel.position.z - Math.sin(carAngle) * 2.5
-        );
+        playerModel.position.set(carModel.position.x + Math.cos(carAngle) * 2.5, 0, carModel.position.z - Math.sin(carAngle) * 2.5);
         playerAngle = carAngle;
         document.getElementById('btn-exit-enter').innerText = '🚗 BİN';
     } else {
-        // Arabaya Bin (Mesafe kontrolü)
-        const dist = playerModel.position.distanceTo(carModel.position);
-        if (dist < 6) {
+        if (playerModel.position.distanceTo(carModel.position) < 6) {
             isInCar = true;
             playerModel.visible = false;
             document.getElementById('btn-exit-enter').innerText = '🚶 İN';
@@ -316,7 +333,7 @@ document.getElementById('btn-exit-enter').onclick = () => {
     }
 };
 
-// --- TURBO (20 sn aktif / 60 sn bekleme) ---
+// --- TURBO ---
 const turboBtn = document.getElementById('btn-turbo');
 turboBtn.onclick = () => {
     if (turboActive || turboCooldown || !isInCar) return;
@@ -346,13 +363,13 @@ turboBtn.onclick = () => {
     }, 1000);
 };
 
-// --- BUTON & KLAVYE KONTROLLERİ ---
+// --- KONTROLLER ---
 function bindBtn(id, key) {
     const el = document.getElementById(id);
     const start = (e) => { e.preventDefault(); input[key] = true; if (key === 'kesici') playKesici(); };
     const end = (e) => { e.preventDefault(); input[key] = false; };
-    el.addEventListener('touchstart', start);
-    el.addEventListener('touchend', end);
+    el.addEventListener('touchstart', start, { passive: false });
+    el.addEventListener('touchend', end, { passive: false });
     el.addEventListener('mousedown', start);
     el.addEventListener('mouseup', end);
     el.addEventListener('mouseleave', end);
@@ -368,7 +385,6 @@ function playKesici() {
     sfxKesici.play().catch(() => {});
 }
 
-// Masaüstü Klavye Desteği
 window.addEventListener('keydown', (e) => {
     if (e.key === 'w' || e.key === 'ArrowUp') input.gas = true;
     if (e.key === 's' || e.key === 'ArrowDown') input.brake = true;
@@ -383,7 +399,7 @@ window.addEventListener('keyup', (e) => {
     if (e.key === 'd' || e.key === 'ArrowRight') input.right = false;
 });
 
-// --- ANA OYUN DÖNGÜSÜ ---
+// --- DÖNGÜ ---
 const clock = new THREE.Clock();
 
 function animate() {
@@ -391,15 +407,17 @@ function animate() {
     const dt = clock.getDelta();
     if (playerMixer) playerMixer.update(dt);
 
+    const focusPos = isInCar ? carModel.position : playerModel.position;
+    updateInfiniteRoad(focusPos.z);
+
     if (isPlaying) {
         if (isInCar) {
-            // Araç Hareketi
-            const maxSpeed = turboActive ? 1.4 : 0.75;
+            const maxSpeed = turboActive ? 1.45 : 0.8;
             if (engineOn && input.gas) {
-                speed = Math.min(maxSpeed, speed + (turboActive ? 0.03 : 0.015));
+                speed = Math.min(maxSpeed, speed + (turboActive ? 0.032 : 0.016));
                 if (sfxGaz.paused) sfxGaz.play().catch(() => {});
             } else if (input.brake) {
-                speed = Math.max(-0.3, speed - 0.025);
+                speed = Math.max(-0.35, speed - 0.025);
             } else {
                 speed *= 0.96;
                 if (Math.abs(speed) < 0.05 && !sfxGaz.paused) sfxGaz.pause();
@@ -415,11 +433,9 @@ function animate() {
             carModel.position.z += Math.cos(carAngle) * speed;
             carModel.rotation.y = carAngle;
 
-            // Görünmez Bariyer Kontrolü (Düşmeyi engeller)
             carModel.position.x = Math.max(-BOUNDARY_LIMIT, Math.min(BOUNDARY_LIMIT, carModel.position.x));
             carModel.position.z = Math.max(-BOUNDARY_LIMIT, Math.min(BOUNDARY_LIMIT, carModel.position.z));
 
-            // 3. Şahıs Kamera (Vice City Araba Takibi)
             const camX = carModel.position.x - Math.sin(carAngle) * 10;
             const camZ = carModel.position.z - Math.cos(carAngle) * 10;
             camera.position.lerp(new THREE.Vector3(camX, carModel.position.y + 4.5, camZ), 0.1);
@@ -427,7 +443,6 @@ function animate() {
 
             document.getElementById('speed-val').innerText = Math.round(Math.abs(speed) * 160);
         } else {
-            // Karakter Hareketi (Yürüyüş)
             const walkSpeed = 0.18;
             if (input.left) playerAngle += 0.05 * settings.sensitivity;
             if (input.right) playerAngle -= 0.05 * settings.sensitivity;
@@ -444,18 +459,15 @@ function animate() {
             }
             playerModel.rotation.y = playerAngle;
 
-            // Görünmez Bariyer (Karakter için de)
             playerModel.position.x = Math.max(-BOUNDARY_LIMIT, Math.min(BOUNDARY_LIMIT, playerModel.position.x));
             playerModel.position.z = Math.max(-BOUNDARY_LIMIT, Math.min(BOUNDARY_LIMIT, playerModel.position.z));
 
-            // Vice City 3. Şahıs Karakter Kamerası
             const camX = playerModel.position.x - Math.sin(playerAngle) * 6;
             const camZ = playerModel.position.z - Math.cos(playerAngle) * 6;
             camera.position.lerp(new THREE.Vector3(camX, playerModel.position.y + 3.2, camZ), 0.1);
             camera.lookAt(playerModel.position.x, playerModel.position.y + 1.4, playerModel.position.z);
         }
     } else {
-        // Menüde Araba Etrafında Yavaşça Dönen Sinematik Kamera
         const t = Date.now() * 0.0004;
         camera.position.set(
             carModel.position.x + Math.sin(t) * 9,
