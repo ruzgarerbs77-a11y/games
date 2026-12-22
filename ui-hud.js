@@ -1,4 +1,4 @@
-// ui-hud.js — Ayarlar içi buton düzenleme modu + Host maç başlatma kontrolü
+// ui-hud.js — Ayarlar içi buton düzenleme modu + Onay/Kapat barı + Host maç başlatma kontrolü
 
 export class HUD {
   constructor() {
@@ -74,6 +74,7 @@ export class HUD {
     this.buttonPositions = {};
     this._loadButtonPositions();
 
+    this._createEditBar();
     this._bindJoystick();
     this._bindCamera();
     this._bindButtons();
@@ -82,6 +83,49 @@ export class HUD {
     this._bindLobby();
     this._applySettings();
     this.setHostCanStart(true);
+  }
+
+  _createEditBar() {
+    if (document.getElementById('edit-mode-bar')) return;
+    const bar = document.createElement('div');
+    bar.id = 'edit-mode-bar';
+    bar.className = 'hidden';
+    bar.style.cssText = 'position:fixed;top:calc(env(safe-area-inset-top,0px) + 54px);left:50%;transform:translateX(-50%);z-index:9200;display:flex;align-items:center;gap:8px;background:rgba(12,15,24,.94);border:1px solid #ffcc00;padding:8px 12px;border-radius:12px;pointer-events:auto;box-shadow:0 10px 30px rgba(0,0,0,.7)';
+    bar.innerHTML = `
+      <span style="color:#ffcc00;font-size:12px;font-weight:900;white-space:nowrap">DÜZENLEME MODU</span>
+      <button id="edit-bar-save" style="background:#22c55e;color:#000;border:none;padding:6px 12px;border-radius:8px;font-size:12px;font-weight:900">ONAYLA</button>
+      <button id="edit-bar-reset" style="background:rgba(255,255,255,.18);color:#fff;border:none;padding:6px 10px;border-radius:8px;font-size:12px;font-weight:800">SIFIRLA</button>
+    `;
+    document.getElementById('hud')?.appendChild(bar);
+
+    bar.querySelector('#edit-bar-save')?.addEventListener('click', () => {
+      this._saveButtonPositions();
+      this.setButtonEditMode(false);
+    });
+    bar.querySelector('#edit-bar-reset')?.addEventListener('click', () => {
+      this._resetButtons();
+    });
+  }
+
+  setButtonEditMode(active) {
+    this.buttonEditMode = !!active;
+    const editBtn = document.getElementById('set-edit-buttons');
+    if (editBtn) editBtn.textContent = `BUTON DÜZENLE: ${this.buttonEditMode ? 'AÇIK' : 'KAPALI'}`;
+    this._getAllButtons().forEach((b) => b.classList.toggle('edit-mode', this.buttonEditMode));
+    document.getElementById('edit-mode-bar')?.classList.toggle('hidden', !this.buttonEditMode);
+    if (this.buttonEditMode) this.closeSettings();
+    else this._syncBlock();
+  }
+
+  _resetButtons() {
+    this.buttonPositions = {};
+    this._saveButtonPositions();
+    this._getAllButtons().forEach((btn) => {
+      btn.style.left = '';
+      btn.style.top = '';
+      btn.style.right = '';
+      btn.style.bottom = '';
+    });
   }
 
   _getAllButtons() {
@@ -164,10 +208,7 @@ export class HUD {
     document.getElementById('settings-close')?.addEventListener('click', () => this.closeSettings());
     const editBtn = document.getElementById('set-edit-buttons');
     editBtn?.addEventListener('click', () => {
-      this.buttonEditMode = !this.buttonEditMode;
-      editBtn.textContent = `BUTON DÜZENLE: ${this.buttonEditMode ? 'AÇIK' : 'KAPALI'}`;
-      this._getAllButtons().forEach((b) => b.classList.toggle('edit-mode', this.buttonEditMode));
-      if (this.buttonEditMode) this.closeSettings();
+      this.setButtonEditMode(!this.buttonEditMode);
     });
     document.getElementById('set-opacity')?.addEventListener('input', (e) => {
       this.settings.opacity = parseFloat(e.target.value);
@@ -199,14 +240,7 @@ export class HUD {
       this.onWeatherChange?.(e.target.value);
     });
     document.getElementById('set-reset-buttons')?.addEventListener('click', () => {
-      this.buttonPositions = {};
-      this._saveButtonPositions();
-      this._getAllButtons().forEach((btn) => {
-        btn.style.left = '';
-        btn.style.top = '';
-        btn.style.right = '';
-        btn.style.bottom = '';
-      });
+      this._resetButtons();
     });
     document.getElementById('set-toggle-debug')?.addEventListener('click', () => {
       const dp = document.getElementById('debug-panel');
