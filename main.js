@@ -1,4 +1,4 @@
-// main.js — Online güvenli + tek/çok oyunculuda garanti silah sesi + sol liste uyumlu tam kod
+// main.js — Mavi/Kırmızı ayrı base doğuşu + karakter/vuruş ayarlamak için 1 adet NPC + garanti silah sesi
 
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
@@ -6,6 +6,8 @@ import { CollisionSystem } from './collision.js';
 import { AudioManager } from './audio.js';
 import { WeaponSystem, WEAPON_CONFIG } from './weapons.js';
 import { HUD } from './ui-hud.js';
+
+const SPAWN_TEST_NPC = true; // Karakter/silah/vuruş ayarı bitince false yapabilirsin
 
 function showErr(msg) {
   try { HUD.showError(String(msg || 'Bilinmeyen hata')); } catch (_) {}
@@ -15,7 +17,7 @@ window.addEventListener('error', (e) => {
   const file = e?.filename ? e.filename.split('/').pop() : '';
   const line = e?.lineno ? `:${e.lineno}` : '';
   const text = e?.message || 'Script error.';
-  if (!file && text === 'Script error.') return; // iOS cross-origin gürültüsü HUD'u kilitlemesin
+  if (!file && text === 'Script error.') return;
   showErr(`${text}${file ? ` (${file}${line})` : ''}`);
 });
 
@@ -37,20 +39,20 @@ renderer.toneMapping = THREE.ACESFilmicToneMapping;
 
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x87a9c9);
-scene.fog = new THREE.Fog(0x87a9c9, 30, 85);
+scene.fog = new THREE.Fog(0x87a9c9, 30, 90);
 
 const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.05, 140);
 camera.rotation.order = 'YXZ';
 scene.add(camera);
 
-scene.add(new THREE.HemisphereLight(0xffffff, 0x334455, 1.25));
-const sun = new THREE.DirectionalLight(0xffffff, 1.8);
+scene.add(new THREE.HemisphereLight(0xffffff, 0x334455, 1.3));
+const sun = new THREE.DirectionalLight(0xffffff, 1.85);
 sun.position.set(30, 50, 20);
 scene.add(sun);
 
 const BASE_SPAWNS = {
-  blue: { pos: new THREE.Vector3(-8, 0.5, 0), yaw: -Math.PI / 2 },
-  red:  { pos: new THREE.Vector3(8, 0.5, 0),  yaw: Math.PI / 2 }
+  blue: { pos: new THREE.Vector3(-12, 0.8, -2.5), yaw: -Math.PI / 2 },
+  red:  { pos: new THREE.Vector3(12, 0.8,  2.5), yaw: Math.PI / 2 }
 };
 
 const matchState = {
@@ -87,7 +89,7 @@ let collision = new CollisionSystem(scene, [], null, player.respawnY);
 let mapMeshes = [];
 let mapLoaded = false;
 
-// ---------- SES MOTORU (audio.js bozulsa bile çalışır) ----------
+// ---------- SES MOTORU ----------
 const audio = new AudioManager();
 let sfxCtx = null;
 let glockBuf = null;
@@ -118,7 +120,6 @@ function playGunSFX(weaponId = 'glock', scale = 1) {
   const vol = Math.max(0, Math.min(1, globalVolume * scale));
   if (vol <= 0.01) return;
 
-  // Önce varsa glockses.mp3 buffer
   if (weaponId === 'glock' && glockBuf && sfxCtx) {
     try {
       const src = sfxCtx.createBufferSource();
@@ -132,7 +133,6 @@ function playGunSFX(weaponId = 'glock', scale = 1) {
     } catch (_) {}
   }
 
-  // WebAudio sentezi
   try {
     if (!sfxCtx) return;
     const now = sfxCtx.currentTime;
@@ -170,46 +170,6 @@ window.__fpsAudio = {
     try { audio?.setVolume?.(v); } catch (_) {}
   }
 };
-
-// ---------- HARİTA ----------
-const loader = new GLTFLoader();
-(async function loadMap() {
-  try {
-    const gltf = await loader.loadAsync('./map.glb');
-    scene.add(gltf.scene);
-    const colliders = [];
-    gltf.scene.traverse((o) => { if (o.isMesh) mapMeshes.push(o); });
-    mapMeshes.forEach((mesh) => {
-      mesh.updateWorldMatrix(true, false);
-      const box = new THREE.Box3().setFromObject(mesh);
-      const size = box.getSize(new THREE.Vector3());
-      if (size.y > 0.5 && (size.x < 16 || size.z < 16) && !(size.y < 0.7 && Math.abs(box.min.y) < 0.4)) colliders.push(box);
-    });
-    const overall = new THREE.Box3().setFromObject(gltf.scene);
-    collision = new CollisionSystem(
-      scene,
-      colliders,
-      { min: new THREE.Vector3(overall.min.x + 0.5, overall.min.y, overall.min.z + 0.5), max: new THREE.Vector3(overall.max.x - 0.5, overall.max.y + 10, overall.max.z - 0.5) },
-      player.respawnY
-    );
-    const spanX = Math.max(5, (overall.max.x - overall.min.x) * 0.22);
-    const midZ = (overall.min.z + overall.max.z) * 0.5;
-    const blueY = collision.sampleGround(new THREE.Vector3(-spanX, overall.max.y, midZ), mapMeshes) ?? (overall.min.y + 1);
-    const redY  = collision.sampleGround(new THREE.Vector3(spanX, overall.max.y, midZ), mapMeshes) ?? (overall.min.y + 1);
-    BASE_SPAWNS.blue.pos.set(-spanX, blueY + 0.35, midZ);
-    BASE_SPAWNS.red.pos.set(spanX, redY + 0.35, midZ);
-    respawnLocalPlayer();
-    mapLoaded = true;
-  } catch (_) {
-    const ground = new THREE.Mesh(new THREE.PlaneGeometry(60, 60), new THREE.MeshStandardMaterial({ color: 0x445544 }));
-    ground.rotation.x = -Math.PI / 2;
-    scene.add(ground);
-    mapMeshes.push(ground);
-    collision = new CollisionSystem(scene, [], { min: new THREE.Vector3(-28, -5, -28), max: new THREE.Vector3(28, 20, 28) }, player.respawnY);
-    respawnLocalPlayer();
-    mapLoaded = true;
-  }
-})();
 
 // ---------- EKLEMİ KARAKTER + SAĞ EL SİLAH ----------
 function buildHandWeaponMesh(weaponId) {
@@ -291,6 +251,70 @@ function updateCharacterVisuals(charRoot, speed) {
   armLPivot.rotation.x = -0.35 - Math.sin(t) * amp * 0.35;
   armRPivot.rotation.x = -1.05 - Math.sin(t) * amp * 0.15;
 }
+
+// ---------- TEST NPC (KARAKTER DÜZENLEME İÇİN) ----------
+let testNpc = null;
+function ensureTestNPC() {
+  if (!SPAWN_TEST_NPC || testNpc) return;
+  testNpc = createTeamCharacter('red', 'akm');
+  testNpc.position.set(0, BASE_SPAWNS.blue.pos.y, 0);
+  testNpc.rotation.y = Math.PI;
+}
+
+// ---------- HARİTA ----------
+const loader = new GLTFLoader();
+(async function loadMap() {
+  try {
+    const gltf = await loader.loadAsync('./map.glb');
+    scene.add(gltf.scene);
+    const colliders = [];
+    gltf.scene.traverse((o) => { if (o.isMesh) mapMeshes.push(o); });
+    mapMeshes.forEach((mesh) => {
+      mesh.updateWorldMatrix(true, false);
+      const box = new THREE.Box3().setFromObject(mesh);
+      const size = box.getSize(new THREE.Vector3());
+      if (size.y > 0.5 && (size.x < 16 || size.z < 16) && !(size.y < 0.7 && Math.abs(box.min.y) < 0.4)) colliders.push(box);
+    });
+    const overall = new THREE.Box3().setFromObject(gltf.scene);
+    collision = new CollisionSystem(
+      scene,
+      colliders,
+      { min: new THREE.Vector3(overall.min.x + 0.5, overall.min.y, overall.min.z + 0.5), max: new THREE.Vector3(overall.max.x - 0.5, overall.max.y + 10, overall.max.z - 0.5) },
+      player.respawnY
+    );
+
+    const spanX = Math.max(10, (overall.max.x - overall.min.x) * 0.32);
+    const midZ = (overall.min.z + overall.max.z) * 0.5;
+    const blueX = overall.min.x + Math.min(spanX, 14);
+    const redX  = overall.max.x - Math.min(spanX, 14);
+    const blueY = collision.sampleGround(new THREE.Vector3(blueX, overall.max.y, midZ - 2.5), mapMeshes) ?? (overall.min.y + 1);
+    const redY  = collision.sampleGround(new THREE.Vector3(redX,  overall.max.y, midZ + 2.5), mapMeshes) ?? (overall.min.y + 1);
+
+    BASE_SPAWNS.blue.pos.set(blueX, blueY + 0.45, midZ - 2.5);
+    BASE_SPAWNS.blue.yaw = -Math.PI / 2;
+    BASE_SPAWNS.red.pos.set(redX, redY + 0.45, midZ + 2.5);
+    BASE_SPAWNS.red.yaw = Math.PI / 2;
+
+    ensureTestNPC();
+    if (testNpc) {
+      const midY = collision.sampleGround(new THREE.Vector3((blueX + redX) * 0.5, overall.max.y, midZ), mapMeshes) ?? blueY;
+      testNpc.position.set((blueX + redX) * 0.5, midY + 0.1, midZ);
+    }
+
+    respawnLocalPlayer();
+    mapLoaded = true;
+  } catch (_) {
+    const ground = new THREE.Mesh(new THREE.PlaneGeometry(60, 60), new THREE.MeshStandardMaterial({ color: 0x445544 }));
+    ground.rotation.x = -Math.PI / 2;
+    scene.add(ground);
+    mapMeshes.push(ground);
+    collision = new CollisionSystem(scene, [], { min: new THREE.Vector3(-28, -5, -28), max: new THREE.Vector3(28, 20, 28) }, player.respawnY);
+    ensureTestNPC();
+    if (testNpc) testNpc.position.set(0, 0.1, 0);
+    respawnLocalPlayer();
+    mapLoaded = true;
+  }
+})();
 
 // ---------- HUD & SİLAHLAR ----------
 const hud = new HUD();
@@ -521,6 +545,16 @@ weapons.onHitScan = (cfg) => {
   const ray = new THREE.Raycaster();
   ray.setFromCamera(new THREE.Vector2(0, 0), camera);
   ray.far = cfg.range || 100;
+
+  if (testNpc) {
+    const npcHits = ray.intersectObject(testNpc.userData.hitBoxMesh, false);
+    if (npcHits.length > 0) {
+      hud.showHitMarker();
+      player.score += 10;
+      hud.updateScore(player.score);
+    }
+  }
+
   remotePlayers.forEach((rp, peerId) => {
     if (rp.team === matchState.team) return;
     const hits = ray.intersectObject(rp.mesh.userData.hitBoxMesh, false);
@@ -550,11 +584,7 @@ function triggerLocalShoot(nowSec) {
     }
   } catch (_) {}
   if (!fired) {
-    // weapons.js içindeki bir aksaklıkta bile ses/ateş kopmasın
-    try {
-      const id = weapons.currentId || player.weaponId || 'glock';
-      playGunSFX(id, 1);
-    } catch (_) {}
+    try { playGunSFX(weapons.currentId || player.weaponId || 'glock', 1); } catch (_) {}
   }
 }
 
@@ -631,6 +661,7 @@ function animate() {
   }
 
   try { weapons.update?.(dt); } catch (_) {}
+  if (testNpc) updateCharacterVisuals(testNpc, 0.2);
   remotePlayers.forEach((rp) => { try { updateCharacterVisuals(rp.mesh, rp.speed); } catch (_) {} });
 
   if (hud.fireHeld) triggerLocalShoot(now * 0.001);
