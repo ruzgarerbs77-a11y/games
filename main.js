@@ -41,8 +41,8 @@ sun.position.set(30, 50, 20);
 scene.add(sun);
 
 const BASE_SPAWNS = {
-  blue: { pos: new THREE.Vector3(-8, 0.5, -2), yaw: -Math.PI / 2 },
-  red:  { pos: new THREE.Vector3(8,  0.5,  2), yaw: Math.PI / 2 }
+  blue: { pos: new THREE.Vector3(-12, 1.2, -4), yaw: -Math.PI / 2 },
+  red:  { pos: new THREE.Vector3(12,  1.2,  4), yaw: Math.PI / 2 }
 };
 
 const matchState = {
@@ -78,17 +78,17 @@ let collision = new CollisionSystem(scene, [], null, player.respawnY);
 let mapMeshes = [];
 let mapLoaded = false;
 
-// ---------- GARANTİ SES MOTORU ----------
+// ---------- SES MOTORU (1 şarjör sonrası susma fix) ----------
 const audio = new AudioManager();
 window.__fpsAudio = audio;
 let sfxCtx = null;
 let glockBuffer = null;
 let globalVolume = 0.9;
+let lastSfxTime = 0;
 
 function unlockAudio() {
   try { audio?.unlock?.(); } catch (_) {}
   try { audio?.ctx?.resume?.().catch?.(() => {}); } catch (_) {}
-  try { audio?.context?.resume?.().catch?.(() => {}); } catch (_) {}
   try {
     const AC = window.AudioContext || window.webkitAudioContext;
     if (!AC) return;
@@ -107,16 +107,14 @@ window.addEventListener('pointerdown', unlockAudio, { passive: true });
 window.addEventListener('touchstart', unlockAudio, { passive: true });
 
 function playGunSound(weaponId = 'glock', scale = 1) {
+  const nowMs = performance.now();
+  if (nowMs - lastSfxTime < 65) return;
+  lastSfxTime = nowMs;
+
   unlockAudio();
-  const vol = Math.max(0.05, Math.min(1, globalVolume * scale));
+  const vol = Math.max(0.08, Math.min(1, globalVolume * scale));
 
-  try {
-    if (weaponId === 'knife' && typeof audio.playKnife === 'function') { audio.playKnife(); return; }
-    if (weaponId === 'akm' && typeof audio.playAKM === 'function') { audio.playAKM(); return; }
-    if (typeof audio.playGlock === 'function') { audio.playGlock(); return; }
-    if (typeof audio.playGun === 'function') { audio.playGun(weaponId); return; }
-  } catch (_) {}
-
+  // Önce varsa glockses.mp3 buffer (tek seferlik, kısa ömürlü)
   if (weaponId === 'glock' && glockBuffer && sfxCtx) {
     try {
       const src = sfxCtx.createBufferSource();
@@ -125,15 +123,17 @@ function playGunSound(weaponId = 'glock', scale = 1) {
       g.gain.value = vol;
       src.connect(g);
       g.connect(sfxCtx.destination);
+      src.onended = () => { try { src.disconnect(); g.disconnect(); } catch (_) {} };
       src.start();
       return;
     } catch (_) {}
   }
 
+  // WebAudio sentezi (her atışta temiz disconnect)
   try {
     if (!sfxCtx) return;
     const now = sfxCtx.currentTime;
-    const len = weaponId === 'akm' ? 0.16 : 0.11;
+    const len = weaponId === 'akm' ? 0.14 : 0.095;
     const buf = sfxCtx.createBuffer(1, Math.floor(sfxCtx.sampleRate * len), sfxCtx.sampleRate);
     const ch = buf.getChannelData(0);
     for (let i = 0; i < ch.length; i++) ch[i] = (Math.random() * 2 - 1) * Math.exp(-i / (ch.length * 0.25));
@@ -143,9 +143,10 @@ function playGunSound(weaponId = 'glock', scale = 1) {
     flt.type = 'lowpass';
     flt.frequency.setValueAtTime(weaponId === 'akm' ? 1350 : 2400, now);
     const g = sfxCtx.createGain();
-    g.gain.setValueAtTime(0.6 * vol, now);
+    g.gain.setValueAtTime(0.55 * vol, now);
     g.gain.exponentialRampToValueAtTime(0.001, now + len);
     src.connect(flt); flt.connect(g); g.connect(sfxCtx.destination);
+    src.onended = () => { try { src.disconnect(); flt.disconnect(); g.disconnect(); } catch (_) {} };
     src.start(now);
   } catch (_) {}
 }
@@ -177,13 +178,15 @@ const loader = new GLTFLoader();
       player.respawnY
     );
 
-    const spanX = Math.max(6, (overall.max.x - overall.min.x) * 0.22);
+    const spanX = Math.max(8, (overall.max.x - overall.min.x) * 0.28);
     const midZ = (overall.min.z + overall.max.z) * 0.5;
-    const blueY = collision.sampleGround(new THREE.Vector3(-spanX, overall.max.y, midZ - 2), mapMeshes) ?? (overall.min.y + 1);
-    const redY  = collision.sampleGround(new THREE.Vector3(spanX,  overall.max.y, midZ + 2), mapMeshes) ?? (overall.min.y + 1);
+    const blueX = -spanX;
+    const redX  =  spanX;
+    const blueY = collision.sampleGround(new THREE.Vector3(blueX, overall.max.y, midZ - 4), mapMeshes) ?? (overall.min.y + 1);
+    const redY  = collision.sampleGround(new THREE.Vector3(redX,  overall.max.y, midZ + 4), mapMeshes) ?? (overall.min.y + 1);
 
-    BASE_SPAWNS.blue.pos.set(-spanX, blueY + 0.35, midZ - 2);
-    BASE_SPAWNS.red.pos.set(spanX,  redY + 0.35,  midZ + 2);
+    BASE_SPAWNS.blue.pos.set(blueX, blueY + 0.6, midZ - 4);
+    BASE_SPAWNS.red.pos.set(redX,  redY  + 0.6, midZ + 4);
     respawnLocalPlayer();
     mapLoaded = true;
   } catch (_) {
@@ -197,14 +200,14 @@ const loader = new GLTFLoader();
   }
 })();
 
-// ---------- KESİN GÖRÜNÜR KARE ADAM + SİLAH ----------
+// ---------- KARE ADAM + SİLAH ----------
 function buildHandWeaponMesh(weaponId) {
   const g = new THREE.Group();
   const isAK = weaponId === 'akm';
   const col = weaponId === 'knife' ? 0xf8fafc : isAK ? 0x334155 : 0x0f172a;
   const len = weaponId === 'knife' ? 0.28 : isAK ? 0.68 : 0.36;
   const body = new THREE.Mesh(
-    new THREE.BoxGeometry(0.08, 0.1, len),
+    new THREE.BoxGeometry(0.09, 0.11, len),
     new THREE.MeshStandardMaterial({ color: col, roughness: 0.35, metalness: 0.6, side: THREE.DoubleSide })
   );
   body.position.set(0, 0, len * 0.45);
@@ -217,40 +220,39 @@ function createTeamCharacter(team, weaponId = 'glock') {
   root.frustumCulled = false;
 
   const col = team === 'blue' ? 0x2563eb : 0xef4444;
-  const mat = new THREE.MeshStandardMaterial({ color: col, roughness: 0.45, metalness: 0.1, side: THREE.DoubleSide });
+  const mat = new THREE.MeshStandardMaterial({ color: col, roughness: 0.4, metalness: 0.1, side: THREE.DoubleSide });
   const headMat = new THREE.MeshStandardMaterial({ color: 0xfde68a, roughness: 0.5, side: THREE.DoubleSide });
 
-  const body = new THREE.Mesh(new THREE.BoxGeometry(0.65, 1.15, 0.4), mat);
+  const body = new THREE.Mesh(new THREE.BoxGeometry(0.7, 1.2, 0.45), mat);
   body.position.set(0, 0.95, 0);
   body.frustumCulled = false;
 
-  const head = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.42, 0.42), headMat);
-  head.position.set(0, 1.75, 0);
+  const head = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.45, 0.45), headMat);
+  head.position.set(0, 1.78, 0);
   head.frustumCulled = false;
 
   const armR = new THREE.Group();
-  armR.position.set(0.46, 1.25, 0);
-  const armMesh = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.65, 0.22), mat);
-  armMesh.position.set(0, -0.25, 0.1);
+  armR.position.set(0.5, 1.25, 0);
+  const armMesh = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.68, 0.24), mat);
+  armMesh.position.set(0, -0.25, 0.12);
   armR.add(armMesh);
 
   const handSlot = new THREE.Group();
-  handSlot.position.set(0, -0.52, 0.18);
+  handSlot.position.set(0, -0.54, 0.2);
   handSlot.add(buildHandWeaponMesh(weaponId));
   armR.add(handSlot);
 
-  // Üstte takım ışığı (uzaktan bile kesin görünür)
   const beacon = new THREE.Mesh(
-    new THREE.BoxGeometry(0.22, 0.22, 0.22),
+    new THREE.BoxGeometry(0.28, 0.28, 0.28),
     new THREE.MeshBasicMaterial({ color: col })
   );
-  beacon.position.set(0, 2.25, 0);
+  beacon.position.set(0, 2.35, 0);
 
   const hitBoxMesh = new THREE.Mesh(
-    new THREE.BoxGeometry(0.95, 2.15, 0.85),
+    new THREE.BoxGeometry(1.0, 2.2, 0.9),
     new THREE.MeshBasicMaterial({ visible: false })
   );
-  hitBoxMesh.position.set(0, 1.05, 0);
+  hitBoxMesh.position.set(0, 1.1, 0);
 
   root.add(body, head, armR, beacon, hitBoxMesh);
   root.userData = { team, weaponId, handSlot, armR, hitBoxMesh };
@@ -312,6 +314,39 @@ function broadcastNet(msg) {
   connections.forEach((c) => { if (c?.open) { try { c.send(msg); } catch (_) {} } });
 }
 
+function upsertRemotePlayer(key, data) {
+  const team = data.team === 'red' ? 'red' : 'blue';
+  let rp = remotePlayers.get(key);
+  if (!rp) {
+    rp = {
+      name: data.name || 'Oyuncu',
+      team,
+      isHost: !!data.isHost,
+      mesh: createTeamCharacter(team, data.weaponId || 'glock'),
+      lastPos: new THREE.Vector3(...(Array.isArray(data.pos) ? data.pos : [0, 0, 0])),
+      speed: 0
+    };
+    remotePlayers.set(key, rp);
+  } else if (rp.team !== team) {
+    scene.remove(rp.mesh);
+    rp.mesh = createTeamCharacter(team, data.weaponId || 'glock');
+    rp.team = team;
+  }
+  rp.name = data.name || rp.name;
+  rp.isHost = !!data.isHost;
+  setCharacterWeapon(rp.mesh, data.weaponId || 'glock');
+  if (Array.isArray(data.pos) && data.pos.length === 3) {
+    const np = new THREE.Vector3(Number(data.pos[0]) || 0, Number(data.pos[1]) || 0, Number(data.pos[2]) || 0);
+    rp.speed = np.distanceTo(rp.lastPos) / 0.07;
+    rp.lastPos.copy(np);
+    rp.mesh.position.copy(np);
+  }
+  rp.mesh.rotation.y = Number(data.yaw) || 0;
+  rp.mesh.visible = true;
+  syncPlayerListUI();
+  return rp;
+}
+
 function bindPeerEvents(p, code, isHost) {
   matchState.isHost = isHost;
   hud.setHostCanStart?.(isHost);
@@ -325,6 +360,7 @@ function setupConn(conn) {
   conn.on('open', () => {
     conn.send({
       type: 'hello',
+      peerId: peer?.id || '',
       name: matchState.playerName,
       team: matchState.team,
       isHost: matchState.isHost,
@@ -339,45 +375,21 @@ function setupConn(conn) {
   });
   conn.on('data', (data) => {
     if (!data?.type) return;
+    const key = data.peerId || conn.peer;
     if (data.type === 'hello' || data.type === 'state') {
-      let rp = remotePlayers.get(conn.peer);
-      if (!rp) {
-        rp = {
-          name: data.name || 'Oyuncu',
-          team: data.team || 'red',
-          isHost: !!data.isHost,
-          hp: data.hp ?? 100,
-          mesh: createTeamCharacter(data.team || 'red', data.weaponId || 'glock'),
-          lastPos: new THREE.Vector3(...(data.pos || [0, 0, 0])),
-          speed: 0
-        };
-        remotePlayers.set(conn.peer, rp);
+      upsertRemotePlayer(key, data);
+      if (data.scores && !matchState.isHost) {
+        matchState.scores = data.scores;
+        hud.updateTeamScores(matchState.scores.blue, matchState.scores.red, matchState.targetScore);
       }
-      if (rp.team !== data.team) {
-        scene.remove(rp.mesh);
-        rp.mesh = createTeamCharacter(data.team, data.weaponId || 'glock');
-        rp.team = data.team;
-      }
-      rp.name = data.name || rp.name;
-      rp.isHost = !!data.isHost;
-      setCharacterWeapon(rp.mesh, data.weaponId || 'glock');
-      if (Array.isArray(data.pos) && data.pos.length === 3) {
-        const np = new THREE.Vector3(data.pos[0], data.pos[1], data.pos[2]);
-        rp.speed = np.distanceTo(rp.lastPos) / 0.07;
-        rp.lastPos.copy(np);
-        rp.mesh.position.copy(np);
-      }
-      rp.mesh.rotation.y = Number(data.yaw) || 0;
-      rp.mesh.visible = true;
-      syncPlayerListUI();
     } else if (data.type === 'weapon') {
-      const rp = remotePlayers.get(conn.peer);
+      const rp = remotePlayers.get(key);
       if (rp) setCharacterWeapon(rp.mesh, data.weaponId);
     } else if (data.type === 'shoot') {
-      const rp = remotePlayers.get(conn.peer);
+      const rp = remotePlayers.get(key);
       if (rp) setCharacterWeapon(rp.mesh, data.weaponId || 'glock');
       const dist = Array.isArray(data.pos) ? camera.position.distanceTo(new THREE.Vector3(...data.pos)) : 6;
-      playGunSound(data.weaponId || 'glock', Math.max(0.2, Math.min(1, 1 - dist / 45)));
+      playGunSound(data.weaponId || 'glock', Math.max(0.25, Math.min(1, 1 - dist / 45)));
     } else if (data.type === 'hit' && data.targetPeer === peer?.id) {
       applyLocalDamage(data.damage || 25, data.attackerTeam || 'red', data.attackerName || 'Rakip');
     } else if (data.type === 'score') {
@@ -391,9 +403,12 @@ function setupConn(conn) {
     }
   });
   conn.on('close', () => {
-    const rp = remotePlayers.get(conn.peer);
-    if (rp) scene.remove(rp.mesh);
-    remotePlayers.delete(conn.peer);
+    remotePlayers.forEach((rp, k) => {
+      if (k === conn.peer) {
+        scene.remove(rp.mesh);
+        remotePlayers.delete(k);
+      }
+    });
     connections.delete(conn.peer);
     syncPlayerListUI();
   });
@@ -446,6 +461,7 @@ function respawnLocalPlayer() {
   player.hp = 100;
   player.yaw = base.yaw;
   player.pitch = 0;
+  camera.position.set(player.pos.x, player.pos.y + player.eyeHeight, player.pos.z);
   hud.updateHP(100);
 }
 
@@ -493,7 +509,7 @@ function triggerLocalShoot(nowSec) {
       player.yaw += (Math.random() - 0.5) * (inst.cfg.recoilYaw || 0) * 2;
     }
   }
-  broadcastNet({ type: 'shoot', weaponId: wId, pos: player.pos.toArray() });
+  broadcastNet({ type: 'shoot', peerId: peer?.id || '', weaponId: wId, pos: player.pos.toArray() });
 }
 
 hud.onTeamSelect = (t) => { matchState.team = t; respawnLocalPlayer(); syncPlayerListUI(); };
@@ -588,6 +604,7 @@ function animate() {
     netTick = 0;
     broadcastNet({
       type: 'state',
+      peerId: peer?.id || '',
       name: matchState.playerName,
       team: matchState.team,
       isHost: matchState.isHost,
