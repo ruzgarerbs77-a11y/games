@@ -22,9 +22,10 @@ const sun = new THREE.DirectionalLight(0xffffff, 2.3);
 sun.position.set(30, 50, 20);
 scene.add(sun);
 
+// Mavi kendi tarafında (sol/-X), Kırmızı karşıda (sağ/+X) ve birbirine dönük
 const BASE_SPAWNS = {
-  blue: { pos: new THREE.Vector3(-12, 1.2, -4), yaw: -Math.PI / 2 },
-  red:  { pos: new THREE.Vector3(12,  1.2,  4), yaw: Math.PI / 2 }
+  blue: { pos: new THREE.Vector3(-12, 1.2, 0), yaw: -Math.PI / 2 },
+  red:  { pos: new THREE.Vector3(12,  1.2, 0), yaw:  Math.PI / 2 }
 };
 const HAT_OPTIONS = ['none', 'cap', 'beanie', 'helmet', 'crown'];
 const HAT_LABELS = { none: 'Şapkasız', cap: 'Kasket', beanie: 'Bere', helmet: 'Taktik Kask', crown: 'Taç' };
@@ -176,7 +177,7 @@ function spawnBloodEffect(point, normal = null) {
   }
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-  const mat = new THREE.PointsMaterial({ color: 0xb91c1c, size: 0.14, transparent: true, opacity: 0.95 });
+  const mat = new THREE.PointsMaterial({ color: 0xb91c1c, size: 0.14, transparent: true, opacity: 0.95, depthWrite: false });
   const pts = new THREE.Points(geo, mat);
   scene.add(pts);
   bloodBursts.push({ pts, geo, mat, velocities, age: 0, maxAge: 0.55 });
@@ -247,46 +248,55 @@ function applyFaceFromDataUrl(dataUrl) {
   img.src = './IMG_9419.jpeg';
 })();
 
-// ---------- KİŞİYE ÖZEL HAVA DURUMU ----------
-const weatherCount = 1400;
+// ---------- KİŞİYE ÖZEL HAVA DURUMU (KAMERAYA BAĞLI) ----------
+const weatherCount = 1600;
 const weatherPos = new Float32Array(weatherCount * 3);
 for (let i = 0; i < weatherCount; i++) {
-  weatherPos[i * 3] = (Math.random() - 0.5) * 90;
-  weatherPos[i * 3 + 1] = Math.random() * 35;
-  weatherPos[i * 3 + 2] = (Math.random() - 0.5) * 90;
+  weatherPos[i * 3] = (Math.random() - 0.5) * 24;
+  weatherPos[i * 3 + 1] = (Math.random() - 0.35) * 14;
+  weatherPos[i * 3 + 2] = -2 - Math.random() * 24;
 }
 const weatherGeo = new THREE.BufferGeometry();
 weatherGeo.setAttribute('position', new THREE.BufferAttribute(weatherPos, 3));
-const weatherMat = new THREE.PointsMaterial({ color: 0xffffff, size: 0.28, transparent: true, opacity: 0.85 });
+const weatherMat = new THREE.PointsMaterial({ color: 0xffffff, size: 0.24, transparent: true, opacity: 0.9, depthWrite: false });
 const weatherPoints = new THREE.Points(weatherGeo, weatherMat);
 weatherPoints.visible = false;
-scene.add(weatherPoints);
+weatherPoints.renderOrder = 50;
+camera.add(weatherPoints);
 
 function setWeatherMode(mode) {
   matchState.weather = ['clear', 'snow', 'rain'].includes(mode) ? mode : 'clear';
   saveMobileSettings();
   if (matchState.weather === 'clear') {
-    weatherPoints.visible = false; scene.background = new THREE.Color(0x87a9c9); scene.fog = new THREE.Fog(0x87a9c9, 35, 130);
+    weatherPoints.visible = false;
+    scene.background = new THREE.Color(0x87a9c9);
+    scene.fog = new THREE.Fog(0x87a9c9, 35, 130);
   } else if (matchState.weather === 'snow') {
-    weatherPoints.visible = true; weatherMat.color.setHex(0xf8fafc); weatherMat.size = 0.34;
-    scene.background = new THREE.Color(0xcbd5e1); scene.fog = new THREE.Fog(0xcbd5e1, 22, 95);
+    weatherPoints.visible = true;
+    weatherMat.color.setHex(0xf8fafc);
+    weatherMat.size = 0.28;
+    scene.background = new THREE.Color(0xcbd5e1);
+    scene.fog = new THREE.Fog(0xcbd5e1, 22, 95);
   } else {
-    weatherPoints.visible = true; weatherMat.color.setHex(0x93c5fd); weatherMat.size = 0.16;
-    scene.background = new THREE.Color(0x475569); scene.fog = new THREE.Fog(0x475569, 20, 85);
+    weatherPoints.visible = true;
+    weatherMat.color.setHex(0x93c5fd);
+    weatherMat.size = 0.14;
+    scene.background = new THREE.Color(0x475569);
+    scene.fog = new THREE.Fog(0x475569, 20, 85);
   }
 }
 
 function updateWeather(dt) {
   if (!weatherPoints.visible) return;
   const pos = weatherGeo.attributes.position.array;
-  const speedY = matchState.weather === 'rain' ? 36 : 7.5;
+  const speedY = matchState.weather === 'rain' ? 28 : 5.5;
   for (let i = 0; i < weatherCount; i++) {
     pos[i * 3 + 1] -= speedY * dt;
-    if (matchState.weather === 'snow') pos[i * 3] += Math.sin(performance.now() * 0.002 + i) * 0.03;
-    if (pos[i * 3 + 1] < -2) {
-      pos[i * 3] = player.pos.x + (Math.random() - 0.5) * 80;
-      pos[i * 3 + 1] = player.pos.y + 24 + Math.random() * 14;
-      pos[i * 3 + 2] = player.pos.z + (Math.random() - 0.5) * 80;
+    if (matchState.weather === 'snow') pos[i * 3] += Math.sin(performance.now() * 0.002 + i) * 0.025;
+    if (pos[i * 3 + 1] < -6) {
+      pos[i * 3] = (Math.random() - 0.5) * 24;
+      pos[i * 3 + 1] = 8 + Math.random() * 5;
+      pos[i * 3 + 2] = -2 - Math.random() * 24;
     }
   }
   weatherGeo.attributes.position.needsUpdate = true;
@@ -352,11 +362,12 @@ function pushOutOfWalls(pos, radius = 0.3) {
       { min: new THREE.Vector3(overall.min.x + 0.5, overall.min.y, overall.min.z + 0.5), max: new THREE.Vector3(overall.max.x - 0.5, overall.max.y + 10, overall.max.z - 0.5) },
       player.respawnY
     );
-    const spanX = Math.max(8, (overall.max.x - overall.min.x) * 0.28), midZ = (overall.min.z + overall.max.z) * 0.5;
-    const bY = groundAt(new THREE.Vector3(-spanX, overall.max.y, midZ - 4)) ?? (overall.min.y + 1);
-    const rY = groundAt(new THREE.Vector3( spanX, overall.max.y, midZ + 4)) ?? (overall.min.y + 1);
-    BASE_SPAWNS.blue.pos.set(-spanX, bY + 0.1, midZ - 4);
-    BASE_SPAWNS.red.pos.set(spanX, rY + 0.1, midZ + 4);
+    const spanX = Math.max(8, (overall.max.x - overall.min.x) * 0.28);
+    const midZ = (overall.min.z + overall.max.z) * 0.5;
+    const bY = groundAt(new THREE.Vector3(-spanX, overall.max.y, midZ)) ?? (overall.min.y + 1);
+    const rY = groundAt(new THREE.Vector3( spanX, overall.max.y, midZ)) ?? (overall.min.y + 1);
+    BASE_SPAWNS.blue.pos.set(-spanX, bY + 0.1, midZ);
+    BASE_SPAWNS.red.pos.set( spanX, rY + 0.1, midZ);
   } catch (_) {
     const g = new THREE.Mesh(new THREE.PlaneGeometry(60, 60), new THREE.MeshStandardMaterial({ color: 0x445544 }));
     g.rotation.x = -Math.PI / 2; scene.add(g); mapMeshes.push(g);
@@ -487,7 +498,7 @@ function tintEquippedGlockBlack() {
   });
 }
 
-// ---------- HUD, ÇANTA, GALERİ YÜZÜ, HAVA & MENÜDEN ÇIKIŞ ----------
+// ---------- HUD, ÇANTA, GALERİ YÜZÜ, HAVA & SAĞDA X ÇIKIŞ ----------
 const hud = new HUD();
 window.__fpsUI = hud;
 const savedMobile = loadSavedSettings();
@@ -525,7 +536,7 @@ function continueMatch() {
   broadcastNet({ type: 'rematch', targetScore: matchState.targetScore });
 }
 
-function exitToMenu() {
+function leaveRoomAndClose() {
   connections.forEach((c) => { try { c.close(); } catch (_) {} });
   connections.clear();
   remotePlayers.forEach((rp) => { try { rp.mesh.userData?.dispose?.(); scene.remove(rp.mesh); } catch (_) {} });
@@ -534,12 +545,11 @@ function exitToMenu() {
   peer = null;
   matchState.isHost = true; matchState.ended = false; matchState.scores = { blue: 0, red: 0 };
   hud.updateTeamScores?.(0, 0, matchState.targetScore);
-  hud.setRoomStatus?.('Menüye dönüldü.');
+  hud.setRoomStatus?.('Odadan çıkıldı.');
   syncPlayerListUI();
-  document.getElementById('settings-panel')?.classList.add('hidden');
-  document.getElementById('match-end-banner')?.classList.add('hidden');
-  hud.openLobby?.();
-  document.getElementById('lobby-panel')?.classList?.remove('hidden');
+  hud.closeLobby?.();
+  const lobby = document.getElementById('lobby-panel') || document.querySelector('.lobby-modal, #lobby');
+  lobby?.classList?.add('hidden');
 }
 
 function wireContinueButtons() {
@@ -551,12 +561,15 @@ function wireContinueButtons() {
   });
 }
 
-function addExitButton(container, id) {
+function addTopRightX(container, id, onClick) {
   if (!container || document.getElementById(id)) return;
+  const pos = getComputedStyle(container).position;
+  if (pos === 'static') container.style.position = 'relative';
   const btn = document.createElement('button');
-  btn.id = id; btn.type = 'button'; btn.textContent = 'Menüden Çık';
-  btn.style.cssText = 'margin-top:8px;width:100%;padding:10px;border-radius:10px;background:#7f1d1d;color:#fff;border:1px solid rgba(255,255,255,.2);font-weight:800';
-  btn.addEventListener('click', exitToMenu);
+  btn.id = id; btn.type = 'button'; btn.textContent = '✕';
+  btn.setAttribute('aria-label', 'Kapat');
+  btn.style.cssText = 'position:absolute;top:10px;right:10px;z-index:30;width:34px;height:34px;border-radius:8px;background:#7f1d1d;color:#fff;border:1px solid rgba(255,255,255,.25);font-weight:900;font-size:16px;line-height:1;cursor:pointer';
+  btn.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); onClick(); });
   container.appendChild(btn);
 }
 
@@ -588,7 +601,7 @@ function ensureExtrasUI() {
   }
 
   const lobby = document.getElementById('lobby-panel') || document.querySelector('.lobby-modal, #lobby');
-  addExitButton(lobby, 'btn-exit-lobby');
+  addTopRightX(lobby, 'btn-lobby-x', leaveRoomAndClose);
 
   const settings = document.getElementById('settings-panel');
   if (settings && !document.getElementById('set-weather')) {
@@ -600,7 +613,10 @@ function ensureExtrasUI() {
     sel.value = matchState.weather;
     sel.onchange = () => setWeatherMode(sel.value);
   }
-  addExitButton(settings, 'btn-exit-settings');
+  addTopRightX(settings, 'btn-settings-x', () => {
+    settings?.classList?.add('hidden');
+    hud.settingsOpen = false;
+  });
   wireContinueButtons();
 }
 ensureExtrasUI();
@@ -794,4 +810,4 @@ function animate() {
 }
 window.addEventListener('resize', () => { camera.aspect = window.innerWidth / window.innerHeight; camera.updateProjectionMatrix(); renderer.setSize(window.innerWidth, window.innerHeight); });
 syncPlayerListUI(); hud.updateTeamScores?.(0, 0, matchState.targetScore); animate();
-setInterval(() => { refreshBagItems(); wireContinueButtons(); saveMobileSettings(); }, 1500);
+setInterval(() => { ensureExtrasUI(); refreshBagItems(); wireContinueButtons(); saveMobileSettings(); }, 1500);
