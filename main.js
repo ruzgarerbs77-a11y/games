@@ -35,8 +35,8 @@ const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerH
 camera.rotation.order = 'YXZ';
 scene.add(camera);
 
-scene.add(new THREE.HemisphereLight(0xffffff, 0x475569, 1.4));
-const sun = new THREE.DirectionalLight(0xffffff, 2.0);
+scene.add(new THREE.HemisphereLight(0xffffff, 0x475569, 1.45));
+const sun = new THREE.DirectionalLight(0xffffff, 2.1);
 sun.position.set(30, 50, 20);
 scene.add(sun);
 
@@ -78,13 +78,29 @@ let collision = new CollisionSystem(scene, [], null, player.respawnY);
 let mapMeshes = [];
 let mapLoaded = false;
 
-// ---------- SES MOTORU ----------
+// ---------- SES MOTORU (GLOCK + TOK AKM + Bıçak) ----------
 const audio = new AudioManager();
 window.__fpsAudio = audio;
 let sfxCtx = null;
-let glockBuffer = null;
+const soundBuffers = { glock: null, akm: null };
+let soundLoadStarted = false;
 let globalVolume = 0.9;
 let lastSfxTime = 0;
+
+function loadSampleBuffer(urls, key) {
+  if (!sfxCtx || soundBuffers[key]) return;
+  (async () => {
+    for (const url of urls) {
+      try {
+        const res = await fetch(url);
+        if (!res.ok) continue;
+        const ab = await res.arrayBuffer();
+        soundBuffers[key] = await sfxCtx.decodeAudioData(ab);
+        return;
+      } catch (_) {}
+    }
+  })();
+}
 
 function unlockAudio() {
   try { audio?.unlock?.(); } catch (_) {}
@@ -94,12 +110,10 @@ function unlockAudio() {
     if (!AC) return;
     if (!sfxCtx) sfxCtx = new AC();
     if (sfxCtx.state === 'suspended') sfxCtx.resume().catch(() => {});
-    if (!glockBuffer) {
-      fetch('./glockses.mp3')
-        .then((r) => (r.ok ? r.arrayBuffer() : null))
-        .then((ab) => (ab ? sfxCtx.decodeAudioData(ab) : null))
-        .then((buf) => { glockBuffer = buf; })
-        .catch(() => {});
+    if (!soundLoadStarted) {
+      soundLoadStarted = true;
+      loadSampleBuffer(['./glockses.mp3'], 'glock');
+      loadSampleBuffer(['./akmses.mp3', './akm.mp3', './ak.mp3'], 'akm');
     }
   } catch (_) {}
 }
@@ -108,17 +122,20 @@ window.addEventListener('touchstart', unlockAudio, { passive: true });
 
 function playGunSound(weaponId = 'glock', scale = 1) {
   const nowMs = performance.now();
-  if (nowMs - lastSfxTime < 65) return;
+  const minGap = weaponId === 'akm' ? 85 : 65;
+  if (nowMs - lastSfxTime < minGap) return;
   lastSfxTime = nowMs;
 
   unlockAudio();
   const vol = Math.max(0.08, Math.min(1, globalVolume * scale));
 
-  if (weaponId === 'glock' && glockBuffer && sfxCtx) {
+  // Varsa harici MP3 buffer
+  const bufKey = weaponId === 'akm' ? 'akm' : weaponId === 'glock' ? 'glock' : null;
+  if (bufKey && soundBuffers[bufKey] && sfxCtx) {
     try {
       const src = sfxCtx.createBufferSource();
       const g = sfxCtx.createGain();
-      src.buffer = glockBuffer;
+      src.buffer = soundBuffers[bufKey];
       g.gain.value = vol;
       src.connect(g);
       g.connect(sfxCtx.destination);
@@ -128,21 +145,70 @@ function playGunSound(weaponId = 'glock', scale = 1) {
     } catch (_) {}
   }
 
+  // WebAudio sentezi
   try {
     if (!sfxCtx) return;
     const now = sfxCtx.currentTime;
-    const len = weaponId === 'akm' ? 0.14 : 0.095;
-    const buf = sfxCtx.createBuffer(1, Math.floor(sfxCtx.sampleRate * len), sfxCtx.sampleRate);
+
+    if (weaponId === 'knife') {
+      const osc = sfxCtx.createOscillator();
+      const g = sfxCtx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(640, now);
+      osc.frequency.exponentialRampToValueAtTime(160, now + 0.09);
+      g.gain.setValueAtTime(0.28 * vol, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.1);
+      osc.connect(g); g.connect(sfxCtx.destination);
+      osc.onended = () => { try { osc.disconnect(); g.disconnect(); } catch (_) {} };
+      osc.start(now); osc.stop(now + 0.1);
+      return;
+    }
+
+    if (weaponId === 'akm') {
+      // Tok AKM gövde vuruşu + barut patlaması
+      const punch = sfxCtx.createOscillator();
+      const pGain = sfxCtx.createGain();
+      punch.type = 'sawtooth';
+      punch.frequency.setValueAtTime(175, now);
+      punch.frequency.exponentialRampToValueAtTime(42, now + 0.14);
+      pGain.gain.setValueAtTime(0.55 * vol, now);
+      pGain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+      punch.connect(pGain); pGain.connect(sfxCtx.destination);
+      punch.onended = () => { try { punch.disconnect(); pGain.disconnect(); } catch (_) {} };
+      punch.start(now); punch.stop(now + 0.16);
+
+      const len = Math.floor(sfxCtx.sampleRate * 0.22);
+      const nBuf = sfxCtx.createBuffer(1, len, sfxCtx.sampleRate);
+      const ch = nBuf.getChannelData(0);
+      for (let i = 0; i < len; i++) ch[i] = (Math.random() * 2 - 1) * Math.exp(-i / (len * 0.28));
+      const src = sfxCtx.createBufferSource();
+      src.buffer = nBuf;
+      const flt = sfxCtx.createBiquadFilter();
+      flt.type = 'bandpass';
+      flt.frequency.setValueAtTime(920, now);
+      flt.Q.setValueAtTime(0.75, now);
+      const g = sfxCtx.createGain();
+      g.gain.setValueAtTime(0.72 * vol, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
+      src.connect(flt); flt.connect(g); g.connect(sfxCtx.destination);
+      src.onended = () => { try { src.disconnect(); flt.disconnect(); g.disconnect(); } catch (_) {} };
+      src.start(now);
+      return;
+    }
+
+    // Glock 19 net patlama
+    const len = Math.floor(sfxCtx.sampleRate * 0.1);
+    const buf = sfxCtx.createBuffer(1, len, sfxCtx.sampleRate);
     const ch = buf.getChannelData(0);
-    for (let i = 0; i < ch.length; i++) ch[i] = (Math.random() * 2 - 1) * Math.exp(-i / (ch.length * 0.25));
+    for (let i = 0; i < len; i++) ch[i] = (Math.random() * 2 - 1) * Math.exp(-i / (len * 0.22));
     const src = sfxCtx.createBufferSource();
     src.buffer = buf;
     const flt = sfxCtx.createBiquadFilter();
     flt.type = 'lowpass';
-    flt.frequency.setValueAtTime(weaponId === 'akm' ? 1350 : 2400, now);
+    flt.frequency.setValueAtTime(2500, now);
     const g = sfxCtx.createGain();
     g.gain.setValueAtTime(0.55 * vol, now);
-    g.gain.exponentialRampToValueAtTime(0.001, now + len);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.1);
     src.connect(flt); flt.connect(g); g.connect(sfxCtx.destination);
     src.onended = () => { try { src.disconnect(); flt.disconnect(); g.disconnect(); } catch (_) {} };
     src.start(now);
@@ -217,18 +283,32 @@ async function tryLoadGLB(paths) {
   }
 })();
 
-// ---------- KARAKTER (GLB + KARE ADAM FALLBACK) ----------
+// ---------- EKLEMLİ TAKTİK ASKER KARAKTER ----------
 function buildHandWeaponMesh(weaponId) {
   const g = new THREE.Group();
-  const isAK = weaponId === 'akm';
-  const col = weaponId === 'knife' ? 0xf8fafc : isAK ? 0x334155 : 0x0f172a;
-  const len = weaponId === 'knife' ? 0.28 : isAK ? 0.68 : 0.36;
-  const body = new THREE.Mesh(
-    new THREE.BoxGeometry(0.09, 0.11, len),
-    new THREE.MeshStandardMaterial({ color: col, roughness: 0.35, metalness: 0.6, side: THREE.DoubleSide })
-  );
-  body.position.set(0, 0, len * 0.45);
-  g.add(body);
+  const gunMetal = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.35, metalness: 0.75 });
+  const woodMat = new THREE.MeshStandardMaterial({ color: 0x7c3f1d, roughness: 0.7, metalness: 0.1 });
+
+  if (weaponId === 'knife') {
+    const blade = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.06, 0.28), new THREE.MeshStandardMaterial({ color: 0xe2e8f0, metalness: 0.9, roughness: 0.2 }));
+    blade.position.set(0, 0, 0.16);
+    g.add(blade);
+    return g;
+  }
+  if (weaponId === 'akm') {
+    const rec = new THREE.Mesh(new THREE.BoxGeometry(0.075, 0.1, 0.56), gunMetal);
+    rec.position.set(0, 0, 0.26);
+    const handguard = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.08, 0.22), woodMat);
+    handguard.position.set(0, -0.02, 0.42);
+    const mag = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.2, 0.08), new THREE.MeshStandardMaterial({ color: 0x451a03, roughness: 0.65 }));
+    mag.position.set(0, -0.14, 0.34);
+    mag.rotation.x = 0.28;
+    g.add(rec, handguard, mag);
+    return g;
+  }
+  const slide = new THREE.Mesh(new THREE.BoxGeometry(0.065, 0.08, 0.28), gunMetal);
+  slide.position.set(0, 0, 0.14);
+  g.add(slide);
   return g;
 }
 
@@ -236,12 +316,15 @@ function createTeamCharacter(team, weaponId = 'glock') {
   const root = new THREE.Group();
   root.frustumCulled = false;
 
-  const col = team === 'blue' ? 0x2563eb : 0xef4444;
-  const mat = new THREE.MeshStandardMaterial({ color: col, roughness: 0.4, metalness: 0.1, side: THREE.DoubleSide });
-  const headMat = new THREE.MeshStandardMaterial({ color: 0xfde68a, roughness: 0.5, side: THREE.DoubleSide });
+  const teamColor = team === 'blue' ? 0x2563eb : 0xef4444;
+  const camoMat = new THREE.MeshStandardMaterial({ color: team === 'blue' ? 0x1e40af : 0x991b1b, roughness: 0.6, metalness: 0.15, side: THREE.DoubleSide });
+  const vestMat = new THREE.MeshStandardMaterial({ color: 0x18181b, roughness: 0.72, metalness: 0.25, side: THREE.DoubleSide });
+  const skinMat = new THREE.MeshStandardMaterial({ color: 0xe2b088, roughness: 0.58, side: THREE.DoubleSide });
+  const helmMat = new THREE.MeshStandardMaterial({ color: teamColor, roughness: 0.45, metalness: 0.3, side: THREE.DoubleSide });
 
   let mixer = null;
   let rightHandBone = null;
+  let articulated = null;
 
   if (sharedCharScene) {
     try {
@@ -250,7 +333,7 @@ function createTeamCharacter(team, weaponId = 'glock') {
         if (o.isMesh) {
           o.frustumCulled = false;
           o.material = o.material.clone();
-          o.material.color.lerp(new THREE.Color(col), 0.35);
+          o.material.color.lerp(new THREE.Color(teamColor), 0.35);
         }
         if (o.isBone && /hand.*r|r.*hand|righthand|mixamorigrighthand/i.test(o.name)) rightHandBone = o;
       });
@@ -265,45 +348,96 @@ function createTeamCharacter(team, weaponId = 'glock') {
     } catch (_) {}
   }
 
-  // Fallback / görünürlük garantisi için kare adam
-  const body = new THREE.Mesh(new THREE.BoxGeometry(0.68, 1.15, 0.42), mat);
-  body.position.set(0, 0.95, 0);
-  body.visible = !mixer;
+  if (!mixer) {
+    const rig = new THREE.Group();
 
-  const head = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.42, 0.42), headMat);
-  head.position.set(0, 1.75, 0);
-  head.visible = !mixer;
+    // Gövde + hücum yeleği + sırt çantası
+    const torso = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.68, 0.3), camoMat);
+    torso.position.set(0, 1.12, 0);
+    const chest = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.46, 0.35), vestMat);
+    chest.position.set(0, 1.18, 0);
+    const pack = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.46, 0.18), vestMat);
+    pack.position.set(0, 1.16, -0.22);
+    rig.add(torso, chest, pack);
 
-  const armR = new THREE.Group();
-  armR.position.set(0.48, 1.25, 0);
-  const armMesh = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.65, 0.22), mat);
-  armMesh.position.set(0, -0.25, 0.12);
-  armMesh.visible = !mixer;
-  armR.add(armMesh);
+    // Kafa + kask + vizör
+    const headPivot = new THREE.Group();
+    headPivot.position.set(0, 1.5, 0);
+    const head = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.32, 0.32), skinMat);
+    head.position.set(0, 0.16, 0);
+    const helmet = new THREE.Mesh(new THREE.BoxGeometry(0.37, 0.22, 0.37), helmMat);
+    helmet.position.set(0, 0.26, 0);
+    const visor = new THREE.Mesh(new THREE.BoxGeometry(0.33, 0.08, 0.08), new THREE.MeshBasicMaterial({ color: teamColor }));
+    visor.position.set(0, 0.18, 0.15);
+    headPivot.add(head, helmet, visor);
+    rig.add(headPivot);
 
-  const handSlot = new THREE.Group();
-  handSlot.add(buildHandWeaponMesh(weaponId));
-  if (rightHandBone) {
-    rightHandBone.add(handSlot);
-  } else {
-    handSlot.position.set(0, -0.52, 0.18);
-    armR.add(handSlot);
+    // Sol bacak (eklemli)
+    const legLPivot = new THREE.Group();
+    legLPivot.position.set(-0.15, 0.78, 0);
+    const legL = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.76, 0.22), camoMat);
+    legL.position.set(0, -0.38, 0);
+    const bootL = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.14, 0.28), vestMat);
+    bootL.position.set(0, -0.71, 0.03);
+    legLPivot.add(legL, bootL);
+
+    // Sağ bacak (eklemli)
+    const legRPivot = new THREE.Group();
+    legRPivot.position.set(0.15, 0.78, 0);
+    const legR = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.76, 0.22), camoMat);
+    legR.position.set(0, -0.38, 0);
+    const bootR = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.14, 0.28), vestMat);
+    bootR.position.set(0, -0.71, 0.03);
+    legRPivot.add(legR, bootR);
+    rig.add(legLPivot, legRPivot);
+
+    // Sol kol (eklemli)
+    const armLPivot = new THREE.Group();
+    armLPivot.position.set(-0.37, 1.38, 0);
+    const armL = new THREE.Mesh(new THREE.BoxGeometry(0.17, 0.56, 0.18), camoMat);
+    armL.position.set(0, -0.26, 0.04);
+    armLPivot.add(armL);
+
+    // Sağ kol (eklemli + silah)
+    const armRPivot = new THREE.Group();
+    armRPivot.position.set(0.37, 1.38, 0);
+    const armR = new THREE.Mesh(new THREE.BoxGeometry(0.17, 0.56, 0.18), camoMat);
+    armR.position.set(0, -0.26, 0.04);
+    armRPivot.add(armR);
+
+    const handSlot = new THREE.Group();
+    handSlot.position.set(0, -0.48, 0.12);
+    handSlot.add(buildHandWeaponMesh(weaponId));
+    armRPivot.add(handSlot);
+
+    rig.add(armLPivot, armRPivot);
+    root.add(rig);
+
+    articulated = { legLPivot, legRPivot, armLPivot, armRPivot, handSlot, recoil: 0 };
   }
 
-  const beacon = new THREE.Mesh(
-    new THREE.BoxGeometry(0.24, 0.24, 0.24),
-    new THREE.MeshBasicMaterial({ color: col })
+  const handSlot = articulated?.handSlot || new THREE.Group();
+  if (!articulated) {
+    handSlot.add(buildHandWeaponMesh(weaponId));
+    if (rightHandBone) rightHandBone.add(handSlot);
+    else { handSlot.position.set(0.38, 1.15, 0.14); root.add(handSlot); }
+  }
+
+  // Üstte ince takım göstergesi
+  const marker = new THREE.Mesh(
+    new THREE.BoxGeometry(0.18, 0.08, 0.18),
+    new THREE.MeshBasicMaterial({ color: teamColor })
   );
-  beacon.position.set(0, 2.28, 0);
+  marker.position.set(0, 2.08, 0);
 
   const hitBoxMesh = new THREE.Mesh(
-    new THREE.BoxGeometry(1.0, 2.2, 0.9),
+    new THREE.BoxGeometry(0.95, 2.15, 0.85),
     new THREE.MeshBasicMaterial({ visible: false })
   );
-  hitBoxMesh.position.set(0, 1.1, 0);
+  hitBoxMesh.position.set(0, 1.08, 0);
 
-  root.add(body, head, armR, beacon, hitBoxMesh);
-  root.userData = { team, weaponId, handSlot, armR, mixer, hitBoxMesh };
+  root.add(marker, hitBoxMesh);
+  root.userData = { team, weaponId, handSlot, mixer, articulated, hitBoxMesh };
   scene.add(root);
   return root;
 }
@@ -315,14 +449,25 @@ function setCharacterWeapon(charRoot, weaponId) {
   charRoot.userData.handSlot.add(buildHandWeaponMesh(weaponId));
 }
 
+function triggerCharacterRecoil(charRoot) {
+  if (charRoot?.userData?.articulated) {
+    charRoot.userData.articulated.recoil = 0.22;
+  }
+}
+
 function updateCharacterVisuals(charRoot, dt, speed) {
   charRoot.visible = true;
   charRoot.scale.set(1, 1, 1);
   if (charRoot.userData.mixer) charRoot.userData.mixer.update(dt);
-  const t = performance.now() * 0.01;
-  const amp = speed > 0.4 ? 0.4 : 0.05;
-  if (charRoot.userData.armR) {
-    charRoot.userData.armR.rotation.x = -0.5 + Math.sin(t) * amp;
+  const art = charRoot.userData.articulated;
+  if (art) {
+    const t = performance.now() * (speed > 5.2 ? 0.016 : 0.01);
+    const amp = speed > 0.35 ? (speed > 5.2 ? 0.72 : 0.42) : 0.03;
+    art.legLPivot.rotation.x = Math.sin(t) * amp;
+    art.legRPivot.rotation.x = -Math.sin(t) * amp;
+    art.armLPivot.rotation.x = -0.32 - Math.sin(t) * amp * 0.35;
+    art.recoil = Math.max(0, art.recoil - dt * 1.4);
+    art.armRPivot.rotation.x = -0.95 - Math.sin(t) * amp * 0.15 - art.recoil;
   }
 }
 
@@ -356,9 +501,9 @@ function ensureAimAssistControl() {
 }
 ensureAimAssistControl();
 
-function applyAimAssist(strength = 0.14) {
+function applyAimAssist(strength = 0.12) {
   if (!hud.settings?.aimAssist) return;
-  let bestYaw = null, bestPitch = null, bestAngle = 0.28; // ~16 derece koni
+  let bestYaw = null, bestPitch = null, bestAngle = 0.28;
   const camPos = camera.position;
   const dirToTarget = new THREE.Vector3();
 
@@ -371,17 +516,12 @@ function applyAimAssist(strength = 0.14) {
     dirToTarget.normalize();
     const targetYaw = Math.atan2(-dirToTarget.x, -dirToTarget.z);
     const targetPitch = Math.asin(Math.max(-0.99, Math.min(0.99, dirToTarget.y)));
-
     let dYaw = targetYaw - player.yaw;
     while (dYaw > Math.PI) dYaw -= Math.PI * 2;
     while (dYaw < -Math.PI) dYaw += Math.PI * 2;
     const dPitch = targetPitch - player.pitch;
     const ang = Math.hypot(dYaw, dPitch);
-    if (ang < bestAngle) {
-      bestAngle = ang;
-      bestYaw = dYaw;
-      bestPitch = dPitch;
-    }
+    if (ang < bestAngle) { bestAngle = ang; bestYaw = dYaw; bestPitch = dPitch; }
   });
 
   if (bestYaw !== null) {
@@ -499,7 +639,10 @@ function setupConn(conn) {
       if (rp) setCharacterWeapon(rp.mesh, data.weaponId);
     } else if (data.type === 'shoot') {
       const rp = remotePlayers.get(key);
-      if (rp) setCharacterWeapon(rp.mesh, data.weaponId || 'glock');
+      if (rp) {
+        setCharacterWeapon(rp.mesh, data.weaponId || 'glock');
+        triggerCharacterRecoil(rp.mesh);
+      }
       const dist = Array.isArray(data.pos) ? camera.position.distanceTo(new THREE.Vector3(...data.pos)) : 6;
       playGunSound(data.weaponId || 'glock', Math.max(0.25, Math.min(1, 1 - dist / 45)));
     } else if (data.type === 'hit' && data.targetPeer === peer?.id) {
@@ -516,10 +659,7 @@ function setupConn(conn) {
   });
   conn.on('close', () => {
     remotePlayers.forEach((rp, k) => {
-      if (k === conn.peer) {
-        scene.remove(rp.mesh);
-        remotePlayers.delete(k);
-      }
+      if (k === conn.peer) { scene.remove(rp.mesh); remotePlayers.delete(k); }
     });
     connections.delete(conn.peer);
     syncPlayerListUI();
@@ -624,7 +764,7 @@ function triggerLocalShoot(nowSec) {
   applyAimAssist(0.12);
   const inst = weapons.getCurrent?.();
   const fired = !!weapons.tryShoot?.(nowSec);
-  if (!fired || !inst) return; // Mermi yoksa veya şarjördeyse patlama sesi ÇIKMAZ
+  if (!fired || !inst) return;
 
   hud.updateAmmo(inst.cfg.isMelee ? '∞' : inst.ammo, inst.cfg.isMelee ? '∞' : inst.maxAmmo);
   player.pitch += inst.cfg.recoilPitch || 0;
