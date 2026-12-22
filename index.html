@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Yalova Drift & Drive 3D</title>
+    <link rel="stylesheet" href="style.css">
+    <!-- Three.js ve GLTFLoader (GitHub Pages Uyumlu CDN) -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/GLTFLoader.js"></script>
+</head>
+<body>
+    <!-- 3D Oyun Tuvali -->
+    <div id="game-container"></div>
+
+    <!-- Yükleme Ekranı -->
+    <div id="loading-screen">
+        <div class="loader-content">
+            <h1>YALOVA <span>DRIVE</span></h1>
+            <div class="progress-bar"><div id="progress-fill"></div></div>
+            <p id="loading-text">Motorlar hazırlanıyor... (car.glb & road.glb)</p>
+        </div>
+    </div>
+
+    <!-- Ana Menü -->
+    <div id="main-menu" class="screen hidden">
+        <div class="menu-backdrop"></div>
+        <div class="menu-content">
+            <h1 class="game-title">YALOVA <span>DRIVE</span></h1>
+            <p class="subtitle">3D Açık Dünya Sürüş & Modifiye</p>
+            <div class="menu-buttons">
+                <button id="btn-start" class="btn-primary">OYUNA BAŞLA</button>
+                <button id="btn-garage" class="btn-secondary">GARAJ & MODİFİYE</button>
+                <button id="btn-settings" class="btn-secondary">AYARLAR</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Garaj & Modifiye Menüsü -->
+    <div id="garage-menu" class="screen hidden">
+        <div class="panel garage-panel">
+            <h2>GARAJ & MODİFİYE</h2>
+            
+            <!-- Araç Değiştirme -->
+            <div class="car-selector">
+                <button id="btn-prev-car" class="arrow-btn">◀</button>
+                <span id="car-name">Araç 1 (car.glb)</span>
+                <button id="btn-next-car" class="arrow-btn">▶</button>
+            </div>
+
+            <div class="mod-grid">
+                <div class="mod-item">
+                    <label>Araç Rengi</label>
+                    <input type="color" id="mod-color" value="#e63946">
+                </div>
+                <div class="mod-item">
+                    <label>Plaka Yazısı</label>
+                    <input type="text" id="mod-plate" maxlength="10" value="77 YLV 77">
+                </div>
+                <div class="mod-item">
+                    <label>Basıklık (Alçaklık)</label>
+                    <input type="range" id="mod-height" min="-0.35" max="0.25" step="0.02" value="0">
+                </div>
+                <div class="mod-item">
+                    <label>Egzoz Tipi</label>
+                    <select id="mod-exhaust">
+                        <option value="stock">Orijinal</option>
+                        <option value="varex">Varex (Patlatmalı)</option>
+                        <option value="double">Çift Çıkış Akrapovic</option>
+                    </select>
+                </div>
+                <div class="mod-item">
+                    <label>Ses Sistemi</label>
+                    <select id="mod-audio">
+                        <option value="stock">Standart</option>
+                        <option value="bass">Çift Bass Kabinli</option>
+                        <option value="extreme">Pandizot & Amfi Full</option>
+                    </select>
+                </div>
+            </div>
+
+            <div class="panel-actions">
+                <button id="btn-save-mod" class="btn-primary">KAYDET</button>
+                <button id="btn-back-garage" class="btn-secondary">GERİ</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Ayarlar Menüsü -->
+    <div id="settings-menu" class="screen hidden">
+        <div class="panel settings-panel">
+            <h2>AYARLAR</h2>
+            
+            <div class="setting-item">
+                <label>Kontrol Tipi</label>
+                <select id="set-control-type">
+                    <option value="arrows">Yön Tuşları</option>
+                    <option value="wheel">Direksiyon (Dokunmatik/Kaydırma)</option>
+                </select>
+            </div>
+            <div class="setting-item">
+                <label>Direksiyon Hassasiyeti: <span id="val-sens">1.0</span></label>
+                <input type="range" id="set-sensitivity" min="0.4" max="2.5" step="0.1" value="1.0">
+            </div>
+            <div class="setting-item">
+                <label>Oyun Sesi: <span id="val-vol">%80</span></label>
+                <input type="range" id="set-volume" min="0" max="1" step="0.05" value="0.8">
+            </div>
+            <div class="setting-item">
+                <label>Buton Yerleşimi</label>
+                <select id="set-layout">
+                    <option value="default">Standart (Sol Yön / Sağ Gaz)</option>
+                    <option value="flipped">Ters (Sol Gaz / Sağ Yön)</option>
+                </select>
+            </div>
+
+            <div class="panel-actions">
+                <button id="btn-save-settings" class="btn-primary">UYGULA</button>
+                <button id="btn-back-settings" class="btn-secondary">GERİ</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Oyun İçi HUD -->
+    <div id="hud" class="hidden">
+        <div class="hud-top">
+            <div class="speedometer">
+                <span id="speed-val">0</span> <small>KM/H</small>
+                <div class="plate-preview" id="hud-plate">77 YLV 77</div>
+            </div>
+            <div class="hud-top-right">
+                <button id="btn-engine" class="hud-mini-btn">🔑 MARŞ</button>
+                <button id="btn-exit-enter" class="hud-mini-btn">🚶 İN / BİN</button>
+                <button id="btn-pause" class="hud-mini-btn">⏸ MENÜ</button>
+            </div>
+        </div>
+
+        <!-- Kontroller -->
+        <div id="controls-wrapper" class="controls-default">
+            <!-- Sol: Direksiyon / Yön Tuşları -->
+            <div class="control-left">
+                <div id="arrow-controls" class="steer-group">
+                    <button id="btn-left" class="ctrl-btn">◀</button>
+                    <button id="btn-right" class="ctrl-btn">▶</button>
+                </div>
+                <div id="wheel-control" class="hidden">
+                    <div id="steering-wheel">🛞</div>
+                </div>
+            </div>
+
+            <!-- Sağ: Pedallar & Özel Butonlar -->
+            <div class="control-right">
+                <div class="special-btns">
+                    <button id="btn-turbo" class="spec-btn turbo-ready">TURBO</button>
+                    <button id="btn-kesici" class="spec-btn">KESİCİ</button>
+                </div>
+                <div class="pedal-group">
+                    <button id="btn-brake" class="ctrl-btn brake-btn">FREN</button>
+                    <button id="btn-gas" class="ctrl-btn gas-btn">GAZ</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script src="game.js"></script>
+</body>
+</html>
