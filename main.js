@@ -28,6 +28,7 @@ const BASE_SPAWNS = {
 };
 const HAT_OPTIONS = ['none', 'cap', 'beanie', 'helmet', 'crown'];
 const HAT_LABELS = { none: 'Şapkasız', cap: 'Kasket', beanie: 'Bere', helmet: 'Taktik Kask', crown: 'Taç' };
+const STORAGE_KEY = 'fps_mobile_settings_v1';
 
 const matchState = {
   playerName: 'Oyuncu',
@@ -54,7 +55,7 @@ const player = {
   jumpVel: 5.6,
   gravity: -16,
   eyeHeight: 1.65,
-  radius: 0.34,
+  radius: 0.3,
   joyX: 0,
   joyY: 0,
   shake: 0,
@@ -65,6 +66,30 @@ let wallBoxes = [];
 let collision = new CollisionSystem(scene, [], null, player.respawnY);
 let mapMeshes = [];
 let mapLoaded = false;
+
+// ---------- TELEFONA GÖRE AYAR KAYDI ----------
+function loadSavedSettings() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    return raw ? JSON.parse(raw) : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+function saveMobileSettings() {
+  try {
+    const payload = {
+      playerName: matchState.playerName,
+      team: matchState.team,
+      hat: matchState.hat,
+      weather: matchState.weather,
+      sensitivity: hud?.settings?.sensitivity ?? 1,
+      aimAssist: hud?.settings?.aimAssist ?? true
+    };
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
+  } catch (_) {}
+}
 
 // ---------- SES MOTORU (GİRİŞTE TAM SESSİZ) ----------
 const audio = new AudioManager();
@@ -131,6 +156,53 @@ function playGunSound(weaponId = 'glock', scale = 1) {
   src.connect(flt); flt.connect(g); g.connect(sfxCtx.destination); src.start(now);
 }
 
+// ---------- KAN EFEKTİ ----------
+const bloodBursts = [];
+function spawnBloodEffect(point, normal = null) {
+  const count = 18;
+  const positions = new Float32Array(count * 3);
+  const velocities = [];
+  const baseDir = normal ? normal.clone().normalize() : new THREE.Vector3(0, 1, 0);
+  for (let i = 0; i < count; i++) {
+    positions[i * 3] = point.x;
+    positions[i * 3 + 1] = point.y;
+    positions[i * 3 + 2] = point.z;
+    const v = new THREE.Vector3(
+      baseDir.x + (Math.random() - 0.5) * 2.4,
+      Math.max(0.2, baseDir.y + (Math.random() - 0.3) * 1.8),
+      baseDir.z + (Math.random() - 0.5) * 2.4
+    ).multiplyScalar(1.8 + Math.random() * 3.2);
+    velocities.push(v);
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  const mat = new THREE.PointsMaterial({ color: 0xb91c1c, size: 0.14, transparent: true, opacity: 0.95 });
+  const pts = new THREE.Points(geo, mat);
+  scene.add(pts);
+  bloodBursts.push({ pts, geo, mat, velocities, age: 0, maxAge: 0.55 });
+}
+
+function updateBloodEffects(dt) {
+  for (let i = bloodBursts.length - 1; i >= 0; i--) {
+    const b = bloodBursts[i];
+    b.age += dt;
+    if (b.age >= b.maxAge) {
+      scene.remove(b.pts); b.geo.dispose(); b.mat.dispose();
+      bloodBursts.splice(i, 1);
+      continue;
+    }
+    const arr = b.geo.attributes.position.array;
+    for (let j = 0; j < b.velocities.length; j++) {
+      b.velocities[j].y -= 9.8 * dt;
+      arr[j * 3] += b.velocities[j].x * dt;
+      arr[j * 3 + 1] += b.velocities[j].y * dt;
+      arr[j * 3 + 2] += b.velocities[j].z * dt;
+    }
+    b.geo.attributes.position.needsUpdate = true;
+    b.mat.opacity = Math.max(0, 1 - b.age / b.maxAge);
+  }
+}
+
 // ---------- YÜZ KAPLAMASI (GALERİ + YEDEK) ----------
 function makeFallbackFaceTexture() {
   const c = document.createElement('canvas'); c.width = 128; c.height = 128;
@@ -148,15 +220,12 @@ function applyFaceFromDataUrl(dataUrl) {
   if (!dataUrl || typeof dataUrl !== 'string') return;
   const img = new Image();
   img.onload = () => {
-    const c = document.createElement('canvas');
-    c.width = 192; c.height = 192;
-    const ctx = c.getContext('2d');
-    ctx.drawImage(img, 0, 0, 192, 192);
+    const c = document.createElement('canvas'); c.width = 192; c.height = 192;
+    const ctx = c.getContext('2d'); ctx.drawImage(img, 0, 0, 192, 192);
     const smallUrl = c.toDataURL('image/jpeg', 0.65);
     customFaceDataUrl = smallUrl;
     try { localStorage.setItem('fps_custom_face_v1', smallUrl); } catch (_) {}
-    const t = new THREE.Texture(img);
-    t.colorSpace = THREE.SRGBColorSpace; t.flipY = true; t.needsUpdate = true;
+    const t = new THREE.Texture(img); t.colorSpace = THREE.SRGBColorSpace; t.flipY = true; t.needsUpdate = true;
     faceTexture = t;
     faceListeners.forEach((fn) => fn(t));
     broadcastNet({ type: 'face', peerId: peer?.id || '', dataUrl: smallUrl });
@@ -169,8 +238,7 @@ function applyFaceFromDataUrl(dataUrl) {
     const saved = localStorage.getItem('fps_custom_face_v1');
     if (saved) { applyFaceFromDataUrl(saved); return; }
   } catch (_) {}
-  const img = new Image();
-  img.crossOrigin = 'anonymous';
+  const img = new Image(); img.crossOrigin = 'anonymous';
   img.onload = () => {
     const t = new THREE.Texture(img); t.colorSpace = THREE.SRGBColorSpace; t.flipY = true; t.needsUpdate = true;
     faceTexture = t; faceListeners.forEach((fn) => fn(t));
@@ -196,18 +264,14 @@ scene.add(weatherPoints);
 
 function setWeatherMode(mode) {
   matchState.weather = ['clear', 'snow', 'rain'].includes(mode) ? mode : 'clear';
-  try { localStorage.setItem('fps_weather_v1', matchState.weather); } catch (_) {}
+  saveMobileSettings();
   if (matchState.weather === 'clear') {
-    weatherPoints.visible = false;
-    scene.background = new THREE.Color(0x87a9c9);
-    scene.fog = new THREE.Fog(0x87a9c9, 35, 130);
+    weatherPoints.visible = false; scene.background = new THREE.Color(0x87a9c9); scene.fog = new THREE.Fog(0x87a9c9, 35, 130);
   } else if (matchState.weather === 'snow') {
-    weatherPoints.visible = true;
-    weatherMat.color.setHex(0xf8fafc); weatherMat.size = 0.34;
+    weatherPoints.visible = true; weatherMat.color.setHex(0xf8fafc); weatherMat.size = 0.34;
     scene.background = new THREE.Color(0xcbd5e1); scene.fog = new THREE.Fog(0xcbd5e1, 22, 95);
   } else {
-    weatherPoints.visible = true;
-    weatherMat.color.setHex(0x93c5fd); weatherMat.size = 0.16;
+    weatherPoints.visible = true; weatherMat.color.setHex(0x93c5fd); weatherMat.size = 0.16;
     scene.background = new THREE.Color(0x475569); scene.fog = new THREE.Fog(0x475569, 20, 85);
   }
 }
@@ -228,13 +292,13 @@ function updateWeather(dt) {
   weatherGeo.attributes.position.needsUpdate = true;
 }
 
-// ---------- HARİTA & SADECE DUVAR ÇARPIŞMASI ----------
+// ---------- HARİTA & ORTA AÇIK DUVAR ÇARPIŞMASI ----------
 function groundAt(pos) {
   const gy = collision?.sampleGround?.(pos, mapMeshes);
   return typeof gy === 'number' && Number.isFinite(gy) ? gy : null;
 }
 
-function pushOutOfWalls(pos, radius = 0.34) {
+function pushOutOfWalls(pos, radius = 0.3) {
   for (let i = 0; i < wallBoxes.length; i++) {
     const b = wallBoxes[i];
     if (pos.y + 1.55 < b.min.y || pos.y > b.max.y) continue;
@@ -245,8 +309,7 @@ function pushOutOfWalls(pos, radius = 0.34) {
     if (d2 < radius * radius) {
       const d = Math.sqrt(d2) || 0.001;
       const push = radius - d;
-      pos.x += (dx / d) * push;
-      pos.z += (dz / d) * push;
+      pos.x += (dx / d) * push; pos.z += (dz / d) * push;
     }
   }
 }
@@ -261,15 +324,23 @@ function pushOutOfWalls(pos, radius = 0.34) {
     gltf.scene.traverse((o) => { if (o.isMesh) mapMeshes.push(o); });
     const overall = new THREE.Box3().setFromObject(gltf.scene);
     const overallSize = overall.getSize(new THREE.Vector3());
+    const center = overall.getCenter(new THREE.Vector3());
 
     mapMeshes.forEach((m) => {
       m.updateWorldMatrix(true, true);
       const b = new THREE.Box3().setFromObject(m);
       const s = b.getSize(new THREE.Vector3());
+      const c = b.getCenter(new THREE.Vector3());
       const coversWholeArena = s.x > overallSize.x * 0.7 && s.z > overallSize.z * 0.7;
       const isFlatFloor = s.y < 1.1;
-      const isWall = !coversWholeArena && !isFlatFloor && s.y > 1.2 && Math.min(s.x, s.z) < 6;
-      if (isWall) {
+      const distFromCenter = Math.hypot(c.x - center.x, c.z - center.z);
+      const isOuterOrSideWall =
+        !coversWholeArena &&
+        !isFlatFloor &&
+        s.y > 1.8 &&
+        Math.min(s.x, s.z) < 2.2 &&
+        distFromCenter > Math.min(overallSize.x, overallSize.z) * 0.14;
+      if (isOuterOrSideWall) {
         colliders.push(b);
         wallBoxes.push(b);
       }
@@ -294,7 +365,26 @@ function pushOutOfWalls(pos, radius = 0.34) {
   mapLoaded = true;
 })();
 
-// ---------- KARAKTER, SADECE SİYAH GLOCK & ŞAPKA ----------
+// ---------- İSİM ETİKETİ, KARAKTER, SADECE SİYAH GLOCK & ŞAPKA ----------
+function createNameTagSprite(name, team) {
+  const c = document.createElement('canvas'); c.width = 256; c.height = 64;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.78)';
+  ctx.fillRect(10, 10, 236, 44);
+  ctx.strokeStyle = team === 'blue' ? '#3b82f6' : '#ef4444';
+  ctx.lineWidth = 4;
+  ctx.strokeRect(10, 10, 236, 44);
+  ctx.fillStyle = '#ffffff';
+  ctx.font = 'bold 26px sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText((name || 'Oyuncu').slice(0, 14), 128, 33);
+  const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace;
+  const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false });
+  const sp = new THREE.Sprite(mat); sp.scale.set(1.3, 0.34, 1); sp.position.set(0, 2.38, 0);
+  return sp;
+}
+
 function buildHandWeapon(weaponId) {
   const g = new THREE.Group();
   if (weaponId === 'knife') {
@@ -310,7 +400,6 @@ function buildHandWeapon(weaponId) {
     const grip = new THREE.Mesh(new THREE.BoxGeometry(0.056, 0.12, 0.072), blackMat); grip.position.set(0, -0.06, 0.02); grip.rotation.x = -0.22;
     g.add(slide, grip); return g;
   }
-  // AK-47 / AKM kendi renginde (ahşap + koyu çelik)
   const rec = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.1, 0.56), new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.7, roughness: 0.35 }));
   rec.position.set(0, 0, 0.28);
   const wood = new THREE.Mesh(new THREE.BoxGeometry(0.075, 0.08, 0.2), new THREE.MeshStandardMaterial({ color: 0x854d0e, roughness: 0.65 }));
@@ -346,7 +435,7 @@ function buildHatMesh(hatId, teamColor) {
   return g;
 }
 
-function createSquareCharacter(team, weaponId = 'glock', hatId = 'cap') {
+function createSquareCharacter(team, weaponId = 'glock', hatId = 'cap', playerName = 'Oyuncu') {
   const root = new THREE.Group(); root.frustumCulled = false;
   const col = team === 'blue' ? 0x2563eb : 0xef4444;
   const bodyMat = new THREE.MeshStandardMaterial({ color: col, roughness: 0.55, side: THREE.DoubleSide });
@@ -357,6 +446,7 @@ function createSquareCharacter(team, weaponId = 'glock', hatId = 'cap') {
   const chest = new THREE.Mesh(new THREE.BoxGeometry(0.66, 0.44, 0.4), vestMat); chest.position.y = 1.18;
   const head = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.42, 0.42), bodyMat); head.position.y = 1.68;
   const face = new THREE.Mesh(new THREE.PlaneGeometry(0.4, 0.4), faceMat); face.position.set(0, 1.68, 0.22);
+  const nameTag = createNameTagSprite(playerName, team);
 
   const hatSlot = new THREE.Group(); hatSlot.position.set(0, 1.68, 0); hatSlot.add(buildHatMesh(hatId, col));
   const armR = new THREE.Group(); armR.position.set(0.42, 1.38, 0);
@@ -366,10 +456,13 @@ function createSquareCharacter(team, weaponId = 'glock', hatId = 'cap') {
   const legR = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.76, 0.26), bodyMat); legR.position.set(0.17, 0.38, 0);
   const hitBoxMesh = new THREE.Mesh(new THREE.BoxGeometry(1.25, 2.35, 1.15), new THREE.MeshBasicMaterial({ visible: false })); hitBoxMesh.position.y = 1.15;
 
-  root.add(torso, chest, head, face, hatSlot, armR, legL, legR, hitBoxMesh);
+  root.add(torso, chest, head, face, nameTag, hatSlot, armR, legL, legR, hitBoxMesh);
   const onFace = (t) => { faceMat.map = t; faceMat.needsUpdate = true; };
   faceListeners.add(onFace);
-  root.userData = { team, weaponId, hatId, hatSlot, handSlot, armR, faceMat, recoil: 0, hitBoxMesh, dispose: () => faceListeners.delete(onFace) };
+  root.userData = {
+    team, weaponId, hatId, hatSlot, handSlot, armR, faceMat, nameTag, recoil: 0, hitBoxMesh,
+    dispose: () => { faceListeners.delete(onFace); nameTag.material.map?.dispose(); nameTag.material.dispose(); }
+  };
   scene.add(root); return root;
 }
 
@@ -387,9 +480,7 @@ function tintEquippedGlockBlack() {
     if (!o.isMesh || !o.material || /skin|hand|arm/i.test(o.name || '')) return;
     if (isGlock) {
       if (!glockOriginalMats.has(o)) glockOriginalMats.set(o, o.material);
-      const m = o.material.clone();
-      m.color.setHex(0x111827); m.metalness = 0.75; m.roughness = 0.32;
-      o.material = m;
+      const m = o.material.clone(); m.color.setHex(0x111827); m.metalness = 0.75; m.roughness = 0.32; o.material = m;
     } else if (glockOriginalMats.has(o)) {
       o.material = glockOriginalMats.get(o);
     }
@@ -399,7 +490,12 @@ function tintEquippedGlockBlack() {
 // ---------- HUD, ÇANTA, GALERİ YÜZÜ, HAVA & MENÜDEN ÇIKIŞ ----------
 const hud = new HUD();
 window.__fpsUI = hud;
-hud.settings = Object.assign({ aimAssist: true }, hud.settings || {});
+const savedMobile = loadSavedSettings();
+hud.settings = Object.assign({ aimAssist: true, sensitivity: 1 }, savedMobile || {}, hud.settings || {});
+if (savedMobile?.playerName) matchState.playerName = savedMobile.playerName;
+if (savedMobile?.team === 'red' || savedMobile?.team === 'blue') matchState.team = savedMobile.team;
+if (HAT_OPTIONS.includes(savedMobile?.hat)) matchState.hat = savedMobile.hat;
+if (['clear', 'snow', 'rain'].includes(savedMobile?.weather)) matchState.weather = savedMobile.weather;
 
 function refreshBagItems() {
   window.__bagItems = Object.keys(WEAPON_CONFIG).map((id) => {
@@ -422,6 +518,13 @@ function refreshBagItems() {
   }
 }
 
+function continueMatch() {
+  resetMatch();
+  document.getElementById('match-end-banner')?.classList.add('hidden');
+  hud.closeLobby?.();
+  broadcastNet({ type: 'rematch', targetScore: matchState.targetScore });
+}
+
 function exitToMenu() {
   connections.forEach((c) => { try { c.close(); } catch (_) {} });
   connections.clear();
@@ -436,8 +539,16 @@ function exitToMenu() {
   document.getElementById('settings-panel')?.classList.add('hidden');
   document.getElementById('match-end-banner')?.classList.add('hidden');
   hud.openLobby?.();
-  const lobby = document.getElementById('lobby-panel') || document.querySelector('.lobby-modal, #lobby');
-  lobby?.classList?.remove('hidden');
+  document.getElementById('lobby-panel')?.classList?.remove('hidden');
+}
+
+function wireContinueButtons() {
+  const selectors = ['#btn-continue', '#btn-rematch', '#match-end-banner button', '[data-action="continue"]', '[data-action="rematch"]'];
+  document.querySelectorAll(selectors.join(',')).forEach((btn) => {
+    if (btn.dataset.continueWired) return;
+    btn.dataset.continueWired = '1';
+    btn.addEventListener('click', (e) => { e.preventDefault(); continueMatch(); });
+  });
 }
 
 function addExitButton(container, id) {
@@ -451,12 +562,13 @@ function addExitButton(container, id) {
 
 function ensureExtrasUI() {
   const nameInput = document.getElementById('player-name') || document.querySelector('#lobby-panel input[type="text"]');
+  if (nameInput && !nameInput.value) nameInput.value = matchState.playerName;
   if (nameInput && nameInput.parentElement && !document.getElementById('hat-select')) {
     const sel = document.createElement('select');
     sel.id = 'hat-select';
     sel.style.cssText = 'padding:8px 10px;border-radius:8px;background:#0f172a;color:#fff;border:1px solid rgba(255,255,255,.2);font-weight:700';
     HAT_OPTIONS.forEach((k) => { const o = document.createElement('option'); o.value = k; o.textContent = HAT_LABELS[k]; if (k === matchState.hat) o.selected = true; sel.appendChild(o); });
-    sel.addEventListener('change', () => { matchState.hat = sel.value; broadcastNet({ type: 'hat', peerId: peer?.id || '', hat: matchState.hat }); });
+    sel.addEventListener('change', () => { matchState.hat = sel.value; saveMobileSettings(); broadcastNet({ type: 'hat', peerId: peer?.id || '', hat: matchState.hat }); });
     nameInput.parentElement.appendChild(sel);
 
     const fileInput = document.createElement('input');
@@ -489,13 +601,10 @@ function ensureExtrasUI() {
     sel.onchange = () => setWeatherMode(sel.value);
   }
   addExitButton(settings, 'btn-exit-settings');
+  wireContinueButtons();
 }
 ensureExtrasUI();
-
-try {
-  const w = localStorage.getItem('fps_weather_v1');
-  if (w) setWeatherMode(w);
-} catch (_) {}
+setWeatherMode(matchState.weather);
 
 function applyGentleAimAssist() {
   if (!hud.settings?.aimAssist) return;
@@ -534,15 +643,24 @@ const broadcastNet = (m) => connections.forEach((c) => { if (c?.open) { try { c.
 function upsertRemote(key, d) {
   const team = d.team === 'red' ? 'red' : 'blue';
   const hat = HAT_OPTIONS.includes(d.hat) ? d.hat : 'cap';
+  const pName = d.name || 'Oyuncu';
   let rp = remotePlayers.get(key);
   if (!rp) {
-    rp = { name: d.name || 'Oyuncu', team, hat, isHost: !!d.isHost, mesh: createSquareCharacter(team, d.weaponId || 'glock', hat), lastPos: new THREE.Vector3(), speed: 0 };
+    rp = { name: pName, team, hat, isHost: !!d.isHost, mesh: createSquareCharacter(team, d.weaponId || 'glock', hat, pName), lastPos: new THREE.Vector3(), speed: 0 };
     remotePlayers.set(key, rp);
   } else if (rp.team !== team) {
     rp.mesh.userData.dispose(); scene.remove(rp.mesh);
-    rp.mesh = createSquareCharacter(team, d.weaponId || 'glock', hat); rp.team = team;
+    rp.mesh = createSquareCharacter(team, d.weaponId || 'glock', hat, pName); rp.team = team;
   }
-  rp.name = d.name || rp.name; rp.hat = hat; rp.isHost = !!d.isHost;
+  if (rp.name !== pName && rp.mesh.userData.nameTag) {
+    rp.mesh.remove(rp.mesh.userData.nameTag);
+    rp.mesh.userData.nameTag.material.map?.dispose();
+    rp.mesh.userData.nameTag.material.dispose();
+    const tag = createNameTagSprite(pName, team);
+    rp.mesh.add(tag);
+    rp.mesh.userData.nameTag = tag;
+  }
+  rp.name = pName; rp.hat = hat; rp.isHost = !!d.isHost;
   setCharacterHat(rp.mesh, hat);
   if (d.weaponId && rp.mesh.userData.weaponId !== d.weaponId) {
     rp.mesh.userData.weaponId = d.weaponId; rp.mesh.userData.handSlot.clear(); rp.mesh.userData.handSlot.add(buildHandWeapon(d.weaponId));
@@ -578,10 +696,11 @@ function setupConn(conn) {
       img.src = d.dataUrl;
     } else if (d.type === 'shoot') { const rp = remotePlayers.get(key); if (rp) rp.mesh.userData.recoil = 0.22; playGunSound(d.weaponId || 'glock', 0.7); }
     else if (d.type === 'hit' && d.targetPeer === peer?.id) {
+      spawnBloodEffect(camera.position.clone().add(new THREE.Vector3(0, -0.2, 0)));
       player.hp -= d.damage || 25; hud.updateHP?.(player.hp); hud.showDamageFlash?.();
       if (player.hp <= 0) { addTeamScore(d.attackerTeam || 'red'); respawnLocalPlayer(); }
     } else if (d.type === 'score') { matchState.scores = d.scores; hud.updateTeamScores?.(matchState.scores.blue, matchState.scores.red, matchState.targetScore); }
-    else if (d.type === 'start' || d.type === 'rematch') { resetMatch(); hud.closeLobby?.(); }
+    else if (d.type === 'start' || d.type === 'rematch') { resetMatch(); document.getElementById('match-end-banner')?.classList.add('hidden'); hud.closeLobby?.(); }
   });
   conn.on('close', () => {
     const rp = remotePlayers.get(conn.peer); if (rp) { rp.mesh.userData.dispose(); scene.remove(rp.mesh); }
@@ -596,7 +715,7 @@ function bindPeer(p, code, isHost) {
 }
 function createRoom(code, target) { const rc = (code || Math.random().toString(36).slice(2, 7)).toUpperCase(); hud.setRoomCodeInput?.(rc); matchState.targetScore = target; peer?.destroy(); peer = new Peer('FPSARENA_' + rc); bindPeer(peer, rc, true); }
 function joinRoom(code) { if (!code) return; peer?.destroy(); peer = new Peer(); bindPeer(peer, code, false); peer.on('open', () => setupConn(peer.connect('FPSARENA_' + code))); }
-function addTeamScore(team) { if (matchState.ended) return; matchState.scores[team] = (matchState.scores[team] || 0) + 1; hud.updateTeamScores?.(matchState.scores.blue, matchState.scores.red, matchState.targetScore); broadcastNet({ type: 'score', scores: matchState.scores }); if (matchState.scores[team] >= matchState.targetScore) { matchState.ended = true; hud.showMatchEnd?.(team === 'blue' ? 'MAVİ TAKIM KAZANDI!' : 'KIRMIZI TAKIM KAZANDI!'); } }
+function addTeamScore(team) { if (matchState.ended) return; matchState.scores[team] = (matchState.scores[team] || 0) + 1; hud.updateTeamScores?.(matchState.scores.blue, matchState.scores.red, matchState.targetScore); broadcastNet({ type: 'score', scores: matchState.scores }); if (matchState.scores[team] >= matchState.targetScore) { matchState.ended = true; hud.showMatchEnd?.(team === 'blue' ? 'MAVİ TAKIM KAZANDI!' : 'KIRMIZI TAKIM KAZANDI!'); wireContinueButtons(); } }
 function resetMatch() { matchState.ended = false; matchState.scores = { blue: 0, red: 0 }; player.score = 0; hud.updateScore?.(0); hud.updateTeamScores?.(0, 0, matchState.targetScore); Object.values(weapons.weapons || {}).forEach((i) => { if (i && !i.cfg?.isMelee) i.ammo = i.cfg.magSize; }); respawnLocalPlayer(); }
 function respawnLocalPlayer() { const b = BASE_SPAWNS[matchState.team] || BASE_SPAWNS.blue; player.pos.copy(b.pos); player.vel.set(0, 0, 0); player.hp = 100; player.yaw = b.yaw; player.pitch = 0; hud.updateHP?.(100); }
 
@@ -605,8 +724,14 @@ weapons.onHitScan = (cfg) => {
   const ray = new THREE.Raycaster(); ray.setFromCamera(new THREE.Vector2(0, 0), camera); ray.far = Math.max(cfg.range || 140, 140);
   remotePlayers.forEach((rp, id) => {
     if (rp.team === matchState.team) return;
-    const hit = ray.intersectObject(rp.mesh.userData.hitBoxMesh, false).length > 0 || ray.intersectObject(rp.mesh, true).length > 0;
-    if (hit) { hud.showHitMarker?.(); player.score += 10; hud.updateScore?.(player.score); const c = connections.get(id); if (c?.open) c.send({ type: 'hit', targetPeer: id, damage: cfg.damage, attackerTeam: matchState.team, attackerName: matchState.playerName }); }
+    const hits = ray.intersectObject(rp.mesh.userData.hitBoxMesh, false);
+    const meshHits = hits.length ? hits : ray.intersectObject(rp.mesh, true);
+    if (meshHits.length > 0) {
+      const h = meshHits[0];
+      spawnBloodEffect(h.point, h.face?.normal || null);
+      hud.showHitMarker?.(); player.score += 10; hud.updateScore?.(player.score);
+      const c = connections.get(id); if (c?.open) c.send({ type: 'hit', targetPeer: id, damage: cfg.damage, attackerTeam: matchState.team, attackerName: matchState.playerName });
+    }
   });
 };
 
@@ -621,11 +746,11 @@ function triggerShoot(nowSec) {
   broadcastNet({ type: 'shoot', peerId: peer?.id || '', weaponId: inst.id, pos: player.pos.toArray() });
 }
 
-hud.onTeamSelect = (t) => { matchState.team = t; respawnLocalPlayer(); syncPlayerListUI(); };
-hud.onNameChange = (n) => { matchState.playerName = n || 'Oyuncu'; syncPlayerListUI(); };
+hud.onTeamSelect = (t) => { matchState.team = t; saveMobileSettings(); respawnLocalPlayer(); syncPlayerListUI(); };
+hud.onNameChange = (n) => { matchState.playerName = n || 'Oyuncu'; saveMobileSettings(); syncPlayerListUI(); };
 hud.onCreateRoom = createRoom; hud.onJoinRoom = joinRoom;
 hud.onStartMatch = (t) => { if (!matchState.isHost) return; matchState.targetScore = t; resetMatch(); broadcastNet({ type: 'start', targetScore: t }); };
-hud.onRematch = () => { resetMatch(); broadcastNet({ type: 'rematch', targetScore: matchState.targetScore }); };
+hud.onRematch = () => continueMatch();
 hud.onShoot = () => triggerShoot(performance.now() * 0.001);
 hud.onReload = () => { if (canPlay()) weapons.reload?.(); };
 hud.onJump = () => { if (canPlay() && player.onGround) { player.vel.y = player.jumpVel; player.onGround = false; } };
@@ -657,6 +782,7 @@ function animate() {
     accum -= 1 / 90;
   }
   updateWeather(dt);
+  updateBloodEffects(dt);
   weapons.update?.(dt);
   remotePlayers.forEach((rp) => { rp.mesh.userData.recoil = Math.max(0, rp.mesh.userData.recoil - dt * 1.4); rp.mesh.userData.armR.rotation.x = -0.95 - rp.mesh.userData.recoil; });
   if (hud.fireHeld && canPlay()) triggerShoot(now * 0.001);
@@ -668,4 +794,4 @@ function animate() {
 }
 window.addEventListener('resize', () => { camera.aspect = window.innerWidth / window.innerHeight; camera.updateProjectionMatrix(); renderer.setSize(window.innerWidth, window.innerHeight); });
 syncPlayerListUI(); hud.updateTeamScores?.(0, 0, matchState.targetScore); animate();
-setInterval(refreshBagItems, 1500);
+setInterval(() => { refreshBagItems(); wireContinueButtons(); saveMobileSettings(); }, 1500);
