@@ -1,0 +1,312 @@
+* {
+    margin: 0;
+    padding: 0;
+    box-sizing: border-box;
+    user-select: none;
+    -webkit-user-select: none;
+    touch-action: manipulation;
+    font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+}
+
+body, html {
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    background: #0d1117;
+    color: #fff;
+}
+
+#game-container {
+    position: fixed;
+    top: 0; left: 0;
+    width: 100%; height: 100%;
+    z-index: 1;
+}
+
+.hidden { display: none !important; }
+
+/* Yükleme Ekranı */
+#loading-screen {
+    position: fixed;
+    inset: 0;
+    background: radial-gradient(circle at center, #1b2230, #090c10);
+    z-index: 100;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+}
+
+.loader-content h1 {
+    font-size: 2.5rem;
+    letter-spacing: 4px;
+    margin-bottom: 20px;
+}
+.loader-content h1 span { color: #e63946; }
+
+.progress-bar {
+    width: 280px;
+    height: 8px;
+    background: rgba(255,255,255,0.1);
+    border-radius: 10px;
+    overflow: hidden;
+    margin: 0 auto 15px;
+}
+#progress-fill {
+    width: 0%;
+    height: 100%;
+    background: linear-gradient(90deg, #e63946, #ff7b00);
+    transition: width 0.2s;
+}
+
+/* Menü Ekranları */
+.screen {
+    position: fixed;
+    inset: 0;
+    z-index: 20;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: rgba(5, 8, 15, 0.55);
+    backdrop-filter: blur(8px);
+}
+
+.menu-content {
+    text-align: center;
+    padding: 40px;
+    border-radius: 20px;
+    background: rgba(15, 20, 30, 0.75);
+    border: 1px solid rgba(255,255,255,0.1);
+    box-shadow: 0 20px 50px rgba(0,0,0,0.6);
+    width: 90%;
+    max-width: 420px;
+}
+
+.game-title {
+    font-size: 2.6rem;
+    font-weight: 900;
+    letter-spacing: 3px;
+}
+.game-title span { color: #e63946; }
+
+.subtitle {
+    color: #9ba3b4;
+    margin-bottom: 30px;
+    font-size: 0.95rem;
+}
+
+.menu-buttons {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+
+.btn-primary, .btn-secondary {
+    padding: 14px 24px;
+    border: none;
+    border-radius: 12px;
+    font-size: 1rem;
+    font-weight: 700;
+    letter-spacing: 1px;
+    cursor: pointer;
+    transition: transform 0.15s, background 0.2s;
+}
+
+.btn-primary {
+    background: linear-gradient(135deg, #e63946, #c1121f);
+    color: white;
+    box-shadow: 0 6px 20px rgba(230, 57, 70, 0.4);
+}
+.btn-secondary {
+    background: rgba(255,255,255,0.1);
+    color: #fff;
+    border: 1px solid rgba(255,255,255,0.15);
+}
+.btn-primary:active, .btn-secondary:active { transform: scale(0.96); }
+
+/* Garaj & Ayarlar Panelleri */
+.panel {
+    background: rgba(16, 22, 34, 0.92);
+    border: 1px solid rgba(255,255,255,0.12);
+    border-radius: 18px;
+    padding: 25px;
+    width: 92%;
+    max-width: 460px;
+    max-height: 90vh;
+    overflow-y: auto;
+}
+.panel h2 {
+    text-align: center;
+    margin-bottom: 20px;
+    color: #ff7b00;
+    letter-spacing: 2px;
+}
+
+.car-selector {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    background: rgba(255,255,255,0.06);
+    padding: 10px 15px;
+    border-radius: 12px;
+    margin-bottom: 20px;
+}
+.arrow-btn {
+    background: #e63946;
+    color: white;
+    border: none;
+    width: 38px; height: 38px;
+    border-radius: 10px;
+    font-size: 1.1rem;
+    cursor: pointer;
+}
+
+.mod-grid {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    margin-bottom: 22px;
+}
+.mod-item, .setting-item {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+.mod-item input[type="text"], .mod-item select, .setting-item select {
+    padding: 10px;
+    border-radius: 8px;
+    border: 1px solid rgba(255,255,255,0.2);
+    background: #0d1117;
+    color: #fff;
+    font-size: 0.95rem;
+}
+.mod-item input[type="color"] {
+    width: 100%; height: 40px; border: none; border-radius: 8px; cursor: pointer;
+}
+.panel-actions {
+    display: flex;
+    gap: 10px;
+    margin-top: 15px;
+}
+.panel-actions button { flex: 1; }
+
+/* Oyun İçi HUD */
+#hud {
+    position: fixed;
+    inset: 0;
+    z-index: 10;
+    pointer-events: none;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    padding: 16px;
+}
+
+.hud-top {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+}
+
+.speedometer {
+    background: rgba(0,0,0,0.55);
+    backdrop-filter: blur(6px);
+    padding: 10px 18px;
+    border-radius: 14px;
+    border: 1px solid rgba(255,255,255,0.15);
+}
+#speed-val { font-size: 2rem; font-weight: 900; color: #ff7b00; }
+.plate-preview {
+    font-size: 0.75rem;
+    background: #fff;
+    color: #000;
+    font-weight: 800;
+    padding: 2px 6px;
+    border-radius: 4px;
+    border-left: 6px solid #003399;
+    margin-top: 4px;
+    display: inline-block;
+}
+
+.hud-top-right {
+    display: flex;
+    gap: 8px;
+    pointer-events: auto;
+}
+.hud-mini-btn {
+    background: rgba(0,0,0,0.65);
+    color: #fff;
+    border: 1px solid rgba(255,255,255,0.2);
+    padding: 10px 14px;
+    border-radius: 10px;
+    font-weight: 700;
+    font-size: 0.8rem;
+    cursor: pointer;
+}
+
+/* Alt Kontroller */
+#controls-wrapper {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-end;
+    width: 100%;
+    pointer-events: none;
+}
+.controls-flipped { flex-direction: row-reverse; }
+
+.control-left, .control-right {
+    pointer-events: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.steer-group, .pedal-group, .special-btns {
+    display: flex;
+    gap: 12px;
+}
+
+.ctrl-btn {
+    width: 72px; height: 72px;
+    border-radius: 18px;
+    border: 2px solid rgba(255,255,255,0.25);
+    background: rgba(20, 25, 35, 0.65);
+    color: #fff;
+    font-size: 1.2rem;
+    font-weight: 800;
+    backdrop-filter: blur(4px);
+    cursor: pointer;
+}
+.ctrl-btn:active { background: rgba(230, 57, 70, 0.8); transform: scale(0.94); }
+
+.gas-btn { height: 95px; width: 78px; background: rgba(46, 204, 113, 0.35); border-color: #2ecc71; }
+.brake-btn { height: 72px; width: 72px; background: rgba(231, 76, 60, 0.35); border-color: #e74c3c; }
+
+.spec-btn {
+    padding: 10px 14px;
+    border-radius: 10px;
+    border: none;
+    font-weight: 800;
+    font-size: 0.8rem;
+    cursor: pointer;
+    color: #fff;
+    background: #333;
+}
+.turbo-ready { background: linear-gradient(135deg, #00b4d8, #0077b6); }
+.turbo-active { background: linear-gradient(135deg, #ff7b00, #e63946); animation: pulse 0.5s infinite alternate; }
+.turbo-cooldown { background: #444; opacity: 0.7; }
+#btn-kesici { background: #9b2226; }
+
+#wheel-control {
+    width: 120px; height: 120px;
+    display: flex; align-items: center; justify-content: center;
+}
+#steering-wheel {
+    font-size: 5rem;
+    transition: transform 0.05s;
+}
+
+@keyframes pulse {
+    from { transform: scale(1); }
+    to { transform: scale(1.06); }
+}
