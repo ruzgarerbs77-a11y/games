@@ -1,4 +1,4 @@
-// ui-hud.js — HUD, joystick, kamera, lobi, takım seçimi, skor, vuruş efekti
+// ui-hud.js — Ana menü (isim, takım, oda), ayarlar (kalite, hava, buton boyutu/şeffaflık), HUD
 
 export class HUD {
   constructor() {
@@ -22,133 +22,113 @@ export class HUD {
 
     this.bagPanel = document.getElementById('bag-panel');
     this.bagItems = document.getElementById('bag-items');
-    this.bagClose = document.getElementById('bag-close');
-    this.bagDrop = document.getElementById('bag-drop');
-
     this.settingsPanel = document.getElementById('settings-panel');
-    this.settingsClose = document.getElementById('settings-close');
-
     this.lobbyPanel = document.getElementById('lobby-panel');
-    this.lobbyClose = document.getElementById('lobby-close');
     this.roomStatus = document.getElementById('room-status');
 
     this.btnFire = document.getElementById('btn-fire');
     this.btnADS = document.getElementById('btn-ads');
     this.btnReload = document.getElementById('btn-reload');
     this.btnJump = document.getElementById('btn-jump');
-    this.btnRun = document.getElementById('btn-run');
     this.btnBag = document.getElementById('btn-bag');
     this.btnSettings = document.getElementById('btn-settings');
     this.btnLobby = document.getElementById('btn-lobby');
 
     this.joystick = { active: false, id: null, dx: 0, dy: 0, maxR: 52 };
     this.cameraLook = { active: false, id: null, lastX: 0, lastY: 0 };
-    this.fireHeld = false;
-    this.adsHeld = false;
-    this.sprintHeld = false;
+    this.fireHeld = false; this.adsHeld = false;
 
-    this.onShoot = null; this.onReload = null; this.onJump = null; this.onSprint = null;
-    this.onADS = null; this.onMove = null; this.onLook = null; this.onEquip = null;
-    this.onDrop = null; this.onUIBlock = null;
-    this.onTeamSelect = null; this.onCreateRoom = null; this.onJoinRoom = null;
-    this.onStartMatch = null; this.onRematch = null;
+    this.onShoot = null; this.onReload = null; this.onJump = null; this.onADS = null;
+    this.onMove = null; this.onLook = null; this.onEquip = null; this.onDrop = null;
+    this.onUIBlock = null; this.onTeamSelect = null; this.onNameChange = null;
+    this.onCreateRoom = null; this.onJoinRoom = null; this.onStartMatch = null;
+    this.onRematch = null; this.onQualityChange = null; this.onWeatherChange = null;
 
-    this.bagOpen = false;
-    this.settingsOpen = false;
-    this.lobbyOpen = true;
-
-    this.settings = { opacity: 0.85, sensitivity: 1, volume: 0.8 };
+    this.bagOpen = false; this.settingsOpen = false; this.lobbyOpen = true;
+    this.settings = { opacity: 0.85, btnScale: 1, sensitivity: 1, volume: 0.8, quality: 'medium', weather: 'clear', name: 'Oyuncu' };
     this._loadSettings();
     this.buttonPositions = {};
     this._loadButtonPositions();
 
-    this._bindJoystick();
-    this._bindCamera();
-    this._bindButtons();
-    this._bindBag();
-    this._bindSettings();
-    this._bindLobby();
+    this._bindJoystick(); this._bindCamera(); this._bindButtons();
+    this._bindBag(); this._bindSettings(); this._bindLobby();
     this._applySettings();
   }
 
-  _getAllButtons() {
-    return [this.btnFire, this.btnADS, this.btnReload, this.btnJump, this.btnRun, this.btnBag, this.btnSettings, this.btnLobby].filter(Boolean);
-  }
+  _getAllButtons() { return [this.btnFire, this.btnADS, this.btnReload, this.btnJump, this.btnBag, this.btnSettings, this.btnLobby].filter(Boolean); }
   _loadSettings() {
-    try {
-      const s = JSON.parse(localStorage.getItem('fps_settings') || '{}');
-      if (typeof s.opacity === 'number') this.settings.opacity = s.opacity;
-      if (typeof s.sensitivity === 'number') this.settings.sensitivity = s.sensitivity;
-      if (typeof s.volume === 'number') this.settings.volume = s.volume;
-    } catch (e) {}
+    try { Object.assign(this.settings, JSON.parse(localStorage.getItem('fps_settings_v2') || '{}')); } catch (e) {}
   }
-  _saveSettings() { try { localStorage.setItem('fps_settings', JSON.stringify(this.settings)); } catch (e) {} }
+  _saveSettings() { try { localStorage.setItem('fps_settings_v2', JSON.stringify(this.settings)); } catch (e) {} }
   _loadButtonPositions() { try { this.buttonPositions = JSON.parse(localStorage.getItem('fps_button_positions') || '{}') || {}; } catch (e) { this.buttonPositions = {}; } }
   _saveButtonPositions() { try { localStorage.setItem('fps_button_positions', JSON.stringify(this.buttonPositions)); } catch (e) {} }
 
   _applySettings() {
-    document.querySelectorAll('.act-btn').forEach(btn => { btn.style.opacity = this.settings.opacity; });
-    const setOp = document.getElementById('set-opacity'); if (setOp) setOp.value = this.settings.opacity;
-    const setSens = document.getElementById('set-sens'); if (setSens) setSens.value = this.settings.sensitivity;
-    const setVol = document.getElementById('set-volume'); if (setVol) setVol.value = this.settings.volume;
+    const s = this.settings;
+    document.querySelectorAll('.act-btn').forEach(btn => {
+      btn.style.opacity = s.opacity;
+      btn.style.transform = `scale(${s.btnScale})`;
+    });
+    const setVal = (id, v) => { const el = document.getElementById(id); if (el) el.value = v; };
+    setVal('set-opacity', s.opacity); setVal('set-btn-scale', s.btnScale); setVal('set-sens', s.sensitivity);
+    setVal('set-volume', s.volume); setVal('set-quality', s.quality); setVal('set-weather', s.weather);
+    setVal('lobby-player-name', s.name);
+
     this._getAllButtons().forEach(btn => {
       const pos = this.buttonPositions[btn.dataset.btn];
-      if (pos && pos.left && pos.top) { btn.style.left = pos.left; btn.style.top = pos.top; btn.style.right = 'auto'; btn.style.bottom = 'auto'; }
+      if (pos?.left && pos?.top) { btn.style.left = pos.left; btn.style.top = pos.top; btn.style.right = 'auto'; btn.style.bottom = 'auto'; }
     });
+    if (this.onQualityChange) this.onQualityChange(s.quality);
+    if (this.onWeatherChange) this.onWeatherChange(s.weather);
   }
 
   _bindSettings() {
-    if (this.settingsClose) this.settingsClose.addEventListener('click', () => this.closeSettings());
-    const setOp = document.getElementById('set-opacity');
-    if (setOp) setOp.addEventListener('input', (e) => { this.settings.opacity = parseFloat(e.target.value); this._applySettings(); this._saveSettings(); });
-    const setSens = document.getElementById('set-sens');
-    if (setSens) setSens.addEventListener('input', (e) => { this.settings.sensitivity = parseFloat(e.target.value); this._saveSettings(); });
-    const setVol = document.getElementById('set-volume');
-    if (setVol) setVol.addEventListener('input', (e) => { this.settings.volume = parseFloat(e.target.value); this._saveSettings(); if (window.__fpsAudio) window.__fpsAudio.setVolume(this.settings.volume); });
-    const setReset = document.getElementById('set-reset-buttons');
-    if (setReset) setReset.addEventListener('click', () => {
+    document.getElementById('settings-close')?.addEventListener('click', () => this.closeSettings());
+    document.getElementById('set-opacity')?.addEventListener('input', (e) => { this.settings.opacity = parseFloat(e.target.value); this._applySettings(); this._saveSettings(); });
+    document.getElementById('set-btn-scale')?.addEventListener('input', (e) => { this.settings.btnScale = parseFloat(e.target.value); this._applySettings(); this._saveSettings(); });
+    document.getElementById('set-sens')?.addEventListener('input', (e) => { this.settings.sensitivity = parseFloat(e.target.value); this._saveSettings(); });
+    document.getElementById('set-volume')?.addEventListener('input', (e) => { this.settings.volume = parseFloat(e.target.value); this._saveSettings(); if (window.__fpsAudio) window.__fpsAudio.setVolume(this.settings.volume); });
+    document.getElementById('set-quality')?.addEventListener('change', (e) => { this.settings.quality = e.target.value; this._saveSettings(); if (this.onQualityChange) this.onQualityChange(e.target.value); });
+    document.getElementById('set-weather')?.addEventListener('change', (e) => { this.settings.weather = e.target.value; this._saveSettings(); if (this.onWeatherChange) this.onWeatherChange(e.target.value); });
+    document.getElementById('set-reset-buttons')?.addEventListener('click', () => {
       this.buttonPositions = {}; this._saveButtonPositions();
       this._getAllButtons().forEach(btn => { btn.style.left = ''; btn.style.top = ''; btn.style.right = ''; btn.style.bottom = ''; });
     });
-    const setDebug = document.getElementById('set-toggle-debug');
-    if (setDebug) setDebug.addEventListener('click', () => {
-      const dp = document.getElementById('debug-panel');
-      if (dp) dp.classList.toggle('hidden');
-      if (window.__fpsWeaponSystem) window.__fpsWeaponSystem._syncDebugPanel();
+    document.getElementById('set-toggle-debug')?.addEventListener('click', () => {
+      const dp = document.getElementById('debug-panel'); dp?.classList.toggle('hidden');
+      window.__fpsWeaponSystem?._syncDebugPanel();
     });
   }
 
   _bindLobby() {
-    const pickBlue = document.getElementById('pick-blue');
-    const pickRed = document.getElementById('pick-red');
-    if (pickBlue) pickBlue.addEventListener('click', () => {
-      pickBlue.classList.add('active'); pickRed?.classList.remove('active');
-      if (this.onTeamSelect) this.onTeamSelect('blue');
+    const pickBlue = document.getElementById('pick-blue'), pickRed = document.getElementById('pick-red');
+    pickBlue?.addEventListener('click', () => { pickBlue.classList.add('active'); pickRed?.classList.remove('active'); this.onTeamSelect?.('blue'); });
+    pickRed?.addEventListener('click', () => { pickRed.classList.add('active'); pickBlue?.classList.remove('active'); this.onTeamSelect?.('red'); });
+    document.getElementById('lobby-player-name')?.addEventListener('input', (e) => {
+      this.settings.name = (e.target.value || 'Oyuncu').trim().slice(0, 16);
+      this._saveSettings(); this.onNameChange?.(this.settings.name);
     });
-    if (pickRed) pickRed.addEventListener('click', () => {
-      pickRed.classList.add('active'); pickBlue?.classList.remove('active');
-      if (this.onTeamSelect) this.onTeamSelect('red');
-    });
+    document.getElementById('lobby-open-settings')?.addEventListener('click', () => this.openSettings());
     document.getElementById('btn-create-room')?.addEventListener('click', () => {
       const code = (document.getElementById('lobby-room-code')?.value || '').trim().toUpperCase();
       const target = parseInt(document.getElementById('lobby-target-score')?.value || '10', 10) || 10;
       const bots = parseInt(document.getElementById('lobby-bot-count')?.value || '2', 10) || 0;
-      if (this.onCreateRoom) this.onCreateRoom(code, target, bots);
+      this.onCreateRoom?.(code, target, bots);
     });
     document.getElementById('btn-join-room')?.addEventListener('click', () => {
       const code = (document.getElementById('lobby-room-code')?.value || '').trim().toUpperCase();
-      if (this.onJoinRoom) this.onJoinRoom(code);
+      this.onJoinRoom?.(code);
     });
     document.getElementById('btn-start-match')?.addEventListener('click', () => {
       const target = parseInt(document.getElementById('lobby-target-score')?.value || '10', 10) || 10;
       const bots = parseInt(document.getElementById('lobby-bot-count')?.value || '2', 10) || 0;
-      if (this.onStartMatch) this.onStartMatch(target, bots);
+      this.onNameChange?.(this.settings.name);
+      this.onStartMatch?.(target, bots);
       this.closeLobby();
     });
-    this.lobbyClose?.addEventListener('click', () => this.closeLobby());
     document.getElementById('btn-rematch')?.addEventListener('click', () => {
       document.getElementById('match-end-banner')?.classList.add('hidden');
-      if (this.onRematch) this.onRematch();
+      this.onRematch?.();
     });
   }
 
@@ -160,210 +140,77 @@ export class HUD {
   _syncBlock() {
     const blocked = this.bagOpen || this.settingsOpen || this.lobbyOpen;
     if (blocked) { this.fireHeld = false; this.adsHeld = false; }
-    if (this.onUIBlock) this.onUIBlock(blocked);
+    this.onUIBlock?.(blocked);
   }
   openSettings() { this.settingsOpen = true; this.settingsPanel?.classList.remove('hidden'); this._syncBlock(); }
   closeSettings() { this.settingsOpen = false; this.settingsPanel?.classList.add('hidden'); this._syncBlock(); }
   toggleSettings() { this.settingsOpen ? this.closeSettings() : this.openSettings(); }
 
   _bindJoystick() {
-    const zone = this.joystickZone, knob = this.joystickKnob;
-    if (!zone || !knob || !this.joystickBase) return;
-    const onStart = (e) => {
-      if (this.joystick.active) return;
-      const t = e.changedTouches ? e.changedTouches[0] : e;
-      this.joystick.active = true; this.joystick.id = t.identifier !== undefined ? t.identifier : 'mouse';
-      this._updateJoystick(t);
-    };
-    const onMove = (e) => {
-      if (!this.joystick.active) return;
-      const touches = e.changedTouches ? e.changedTouches : [e];
-      for (const t of touches) {
-        if ((t.identifier !== undefined ? t.identifier : 'mouse') === this.joystick.id) { this._updateJoystick(t); break; }
-      }
-      e.preventDefault();
-    };
-    const onEnd = (e) => {
-      if (!this.joystick.active) return;
-      const touches = e.changedTouches ? e.changedTouches : [e];
-      for (const t of touches) {
-        if ((t.identifier !== undefined ? t.identifier : 'mouse') === this.joystick.id) {
-          this.joystick.active = false; this.joystick.id = null; this.joystick.dx = 0; this.joystick.dy = 0;
-          knob.style.transform = 'translate(0px, 0px)'; if (this.onMove) this.onMove(0, 0); break;
-        }
-      }
-    };
-    zone.addEventListener('touchstart', onStart, { passive: false });
-    zone.addEventListener('touchmove', onMove, { passive: false });
-    zone.addEventListener('touchend', onEnd, { passive: false });
-    zone.addEventListener('touchcancel', onEnd, { passive: false });
-    zone.addEventListener('mousedown', onStart);
-    window.addEventListener('mousemove', onMove);
-    window.addEventListener('mouseup', onEnd);
+    const z = this.joystickZone, k = this.joystickKnob; if (!z || !k || !this.joystickBase) return;
+    const onStart = (e) => { if (this.joystick.active) return; const t = e.changedTouches ? e.changedTouches[0] : e; this.joystick.active = true; this.joystick.id = t.identifier ?? 'mouse'; this._updJoy(t); };
+    const onMove = (e) => { if (!this.joystick.active) return; for (const t of (e.changedTouches || [e])) if ((t.identifier ?? 'mouse') === this.joystick.id) { this._updJoy(t); break; } e.preventDefault(); };
+    const onEnd = (e) => { if (!this.joystick.active) return; for (const t of (e.changedTouches || [e])) if ((t.identifier ?? 'mouse') === this.joystick.id) { this.joystick.active = false; this.joystick.id = null; k.style.transform = 'translate(0,0)'; this.onMove?.(0, 0); break; } };
+    z.addEventListener('touchstart', onStart, { passive: false }); z.addEventListener('touchmove', onMove, { passive: false }); z.addEventListener('touchend', onEnd, { passive: false }); z.addEventListener('mousedown', onStart); window.addEventListener('mousemove', onMove); window.addEventListener('mouseup', onEnd);
   }
-  _updateJoystick(t) {
-    const rect = this.joystickBase.getBoundingClientRect();
-    let dx = t.clientX - (rect.left + rect.width / 2);
-    let dy = t.clientY - (rect.top + rect.height / 2);
-    const dist = Math.hypot(dx, dy);
-    if (dist > this.joystick.maxR) { dx = (dx / dist) * this.joystick.maxR; dy = (dy / dist) * this.joystick.maxR; }
-    this.joystickKnob.style.transform = `translate(${dx}px, ${dy}px)`;
-    this.joystick.dx = dx / this.joystick.maxR; this.joystick.dy = dy / this.joystick.maxR;
-    if (this.onMove) this.onMove(this.joystick.dx, this.joystick.dy);
+  _updJoy(t) {
+    const r = this.joystickBase.getBoundingClientRect();
+    let dx = t.clientX - (r.left + r.width / 2), dy = t.clientY - (r.top + r.height / 2);
+    const d = Math.hypot(dx, dy); if (d > this.joystick.maxR) { dx = (dx / d) * this.joystick.maxR; dy = (dy / d) * this.joystick.maxR; }
+    this.joystickKnob.style.transform = `translate(${dx}px,${dy}px)`;
+    this.onMove?.(dx / this.joystick.maxR, dy / this.joystick.maxR);
   }
-
   _bindCamera() {
-    const zone = this.cameraZone; if (!zone) return;
-    const onStart = (e) => {
-      if (this.bagOpen || this.settingsOpen || this.lobbyOpen || this.cameraLook.active) return;
-      const t = e.changedTouches ? e.changedTouches[0] : e;
-      this.cameraLook.active = true; this.cameraLook.id = t.identifier !== undefined ? t.identifier : 'mouse';
-      this.cameraLook.lastX = t.clientX; this.cameraLook.lastY = t.clientY;
-    };
-    const onMove = (e) => {
-      if (!this.cameraLook.active || this.bagOpen || this.settingsOpen || this.lobbyOpen) return;
-      const touches = e.changedTouches ? e.changedTouches : [e];
-      for (const t of touches) {
-        if ((t.identifier !== undefined ? t.identifier : 'mouse') === this.cameraLook.id) {
-          const dx = t.clientX - this.cameraLook.lastX, dy = t.clientY - this.cameraLook.lastY;
-          this.cameraLook.lastX = t.clientX; this.cameraLook.lastY = t.clientY;
-          if (this.onLook) this.onLook(dx, dy); break;
-        }
-      }
-      e.preventDefault();
-    };
-    const onEnd = (e) => {
-      if (!this.cameraLook.active) return;
-      const touches = e.changedTouches ? e.changedTouches : [e];
-      for (const t of touches) {
-        if ((t.identifier !== undefined ? t.identifier : 'mouse') === this.cameraLook.id) { this.cameraLook.active = false; this.cameraLook.id = null; break; }
-      }
-    };
-    zone.addEventListener('touchstart', onStart, { passive: false });
-    zone.addEventListener('touchmove', onMove, { passive: false });
-    zone.addEventListener('touchend', onEnd, { passive: false });
-    zone.addEventListener('touchcancel', onEnd, { passive: false });
-    zone.addEventListener('mousedown', onStart);
-    window.addEventListener('mousemove', onMove);
-    window.addEventListener('mouseup', onEnd);
+    const z = this.cameraZone; if (!z) return;
+    const onStart = (e) => { if (this.bagOpen || this.settingsOpen || this.lobbyOpen || this.cameraLook.active) return; const t = e.changedTouches ? e.changedTouches[0] : e; this.cameraLook.active = true; this.cameraLook.id = t.identifier ?? 'mouse'; this.cameraLook.lastX = t.clientX; this.cameraLook.lastY = t.clientY; };
+    const onMove = (e) => { if (!this.cameraLook.active || this.bagOpen || this.settingsOpen || this.lobbyOpen) return; for (const t of (e.changedTouches || [e])) if ((t.identifier ?? 'mouse') === this.cameraLook.id) { this.onLook?.(t.clientX - this.cameraLook.lastX, t.clientY - this.cameraLook.lastY); this.cameraLook.lastX = t.clientX; this.cameraLook.lastY = t.clientY; break; } e.preventDefault(); };
+    const onEnd = (e) => { if (!this.cameraLook.active) return; for (const t of (e.changedTouches || [e])) if ((t.identifier ?? 'mouse') === this.cameraLook.id) { this.cameraLook.active = false; this.cameraLook.id = null; break; } };
+    z.addEventListener('touchstart', onStart, { passive: false }); z.addEventListener('touchmove', onMove, { passive: false }); z.addEventListener('touchend', onEnd, { passive: false }); z.addEventListener('mousedown', onStart); window.addEventListener('mousemove', onMove); window.addEventListener('mouseup', onEnd);
   }
-
   _bindButtons() {
-    const editable = this._getAllButtons();
-    this._bindDragButtons(editable);
+    this._bindDragButtons(this._getAllButtons());
     const addTap = (btn, cb) => {
       if (!btn) return;
-      btn.addEventListener('touchstart', (e) => {
-        if (this.settingsOpen) return;
-        if (btn.dataset.btn === 'fire') this.fireHeld = true;
-        if (btn.dataset.btn === 'ads') this.adsHeld = true;
-        if (btn.dataset.btn === 'run') { this.sprintHeld = true; if (this.onSprint) this.onSprint(true); }
-        if (cb) cb();
-        e.preventDefault();
-      }, { passive: false });
-      const release = () => {
-        if (btn.dataset.btn === 'fire') this.fireHeld = false;
-        if (btn.dataset.btn === 'ads') { this.adsHeld = false; if (this.onADS) this.onADS(false); }
-        if (btn.dataset.btn === 'run') { this.sprintHeld = false; if (this.onSprint) this.onSprint(false); }
-      };
-      btn.addEventListener('touchend', release, { passive: false });
-      btn.addEventListener('touchcancel', release, { passive: false });
+      btn.addEventListener('touchstart', (e) => { if (this.settingsOpen) return; if (btn.dataset.btn === 'fire') this.fireHeld = true; if (btn.dataset.btn === 'ads') this.adsHeld = true; cb?.(); e.preventDefault(); }, { passive: false });
+      const rel = () => { if (btn.dataset.btn === 'fire') this.fireHeld = false; if (btn.dataset.btn === 'ads') { this.adsHeld = false; this.onADS?.(false); } };
+      btn.addEventListener('touchend', rel, { passive: false }); btn.addEventListener('touchcancel', rel, { passive: false });
     };
-    addTap(this.btnFire, () => { if (this.onShoot) this.onShoot(); });
-    addTap(this.btnADS, () => { if (this.onADS) this.onADS(true); });
-    addTap(this.btnReload, () => { if (this.onReload) this.onReload(); });
-    addTap(this.btnJump, () => { if (this.onJump) this.onJump(); });
-    addTap(this.btnRun, null);
-    addTap(this.btnBag, () => this.toggleBag());
-    addTap(this.btnSettings, () => this.toggleSettings());
+    addTap(this.btnFire, () => this.onShoot?.()); addTap(this.btnADS, () => this.onADS?.(true));
+    addTap(this.btnReload, () => this.onReload?.()); addTap(this.btnJump, () => this.onJump?.());
+    addTap(this.btnBag, () => this.toggleBag()); addTap(this.btnSettings, () => this.toggleSettings());
     addTap(this.btnLobby, () => this.openLobby());
   }
-
   _bindDragButtons(buttons) {
     buttons.forEach(btn => {
-      let dragging = false, startX = 0, startY = 0, origLeft = 0, origTop = 0;
-      const startDrag = (t) => {
-        const rect = btn.getBoundingClientRect();
-        origLeft = rect.left; origTop = rect.top; startX = t.clientX; startY = t.clientY; dragging = true;
-        btn.style.left = origLeft + 'px'; btn.style.top = origTop + 'px'; btn.style.right = 'auto'; btn.style.bottom = 'auto';
-      };
-      const moveDrag = (t) => {
-        if (!dragging) return;
-        const grid = 20;
-        let nx = Math.round((origLeft + t.clientX - startX) / grid) * grid;
-        let ny = Math.round((origTop + t.clientY - startY) / grid) * grid;
-        nx = Math.max(0, Math.min(window.innerWidth - btn.offsetWidth, nx));
-        ny = Math.max(0, Math.min(window.innerHeight - btn.offsetHeight, ny));
-        btn.style.left = nx + 'px'; btn.style.top = ny + 'px';
-      };
-      const endDrag = () => {
-        if (!dragging) return; dragging = false;
-        if (btn.dataset.btn) { this.buttonPositions[btn.dataset.btn] = { left: btn.style.left, top: btn.style.top }; this._saveButtonPositions(); }
-      };
-      btn.addEventListener('touchstart', (e) => { if (!this.settingsOpen) return; startDrag(e.touches[0]); e.preventDefault(); }, { passive: false });
-      btn.addEventListener('touchmove', (e) => { if (!this.settingsOpen || !dragging) return; moveDrag(e.touches[0]); e.preventDefault(); }, { passive: false });
-      btn.addEventListener('touchend', (e) => { if (!this.settingsOpen || !dragging) return; endDrag(); e.preventDefault(); }, { passive: false });
-      btn.addEventListener('touchcancel', () => { if (dragging) endDrag(); });
+      let drag = false, sx = 0, sy = 0, ol = 0, ot = 0;
+      btn.addEventListener('touchstart', (e) => { if (!this.settingsOpen) return; const r = btn.getBoundingClientRect(), t = e.touches[0]; ol = r.left; ot = r.top; sx = t.clientX; sy = t.clientY; drag = true; btn.style.left = ol + 'px'; btn.style.top = ot + 'px'; btn.style.right = 'auto'; btn.style.bottom = 'auto'; e.preventDefault(); }, { passive: false });
+      btn.addEventListener('touchmove', (e) => { if (!this.settingsOpen || !drag) return; const t = e.touches[0]; const nx = Math.max(0, Math.min(window.innerWidth - btn.offsetWidth, Math.round((ol + t.clientX - sx) / 20) * 20)); const ny = Math.max(0, Math.min(window.innerHeight - btn.offsetHeight, Math.round((ot + t.clientY - sy) / 20) * 20)); btn.style.left = nx + 'px'; btn.style.top = ny + 'px'; e.preventDefault(); }, { passive: false });
+      btn.addEventListener('touchend', () => { if (!this.settingsOpen || !drag) return; drag = false; if (btn.dataset.btn) { this.buttonPositions[btn.dataset.btn] = { left: btn.style.left, top: btn.style.top }; this._saveButtonPositions(); } });
     });
   }
-
-  _bindBag() {
-    this.bagClose?.addEventListener('click', () => this.closeBag());
-    this.bagDrop?.addEventListener('click', () => { if (this.onDrop) this.onDrop(); });
-  }
+  _bindBag() { document.getElementById('bag-close')?.addEventListener('click', () => this.closeBag()); document.getElementById('bag-drop')?.addEventListener('click', () => this.onDrop?.()); }
   toggleBag() { this.bagOpen ? this.closeBag() : this.openBag(); }
   openBag() { this.bagOpen = true; this.bagPanel?.classList.remove('hidden'); this._syncBlock(); this.refreshBag(); }
   closeBag() { this.bagOpen = false; this.bagPanel?.classList.add('hidden'); this._syncBlock(); }
-
   refreshBag() {
     if (!this.bagItems) return;
-    const items = window.__bagItems || [];
-    const current = window.__currentWeapon || null;
+    const items = window.__bagItems || [], cur = window.__currentWeapon;
     this.bagItems.innerHTML = '';
     items.forEach(item => {
-      const div = document.createElement('div');
-      div.className = 'bag-item' + (item.id === current ? ' equipped' : '');
-      div.innerHTML = `<span>${item.name} ${item.ammo !== undefined ? `(${item.ammo}/${item.maxAmmo})` : ''}</span><button data-equip="${item.id}">KUŞAN</button>`;
-      div.querySelector('button').addEventListener('click', () => { if (this.onEquip) this.onEquip(item.id); this.closeBag(); });
-      this.bagItems.appendChild(div);
+      const d = document.createElement('div'); d.className = 'bag-item' + (item.id === cur ? ' equipped' : '');
+      d.innerHTML = `<span>${item.name} (${item.ammo}/${item.maxAmmo})</span><button>KUŞAN</button>`;
+      d.querySelector('button').addEventListener('click', () => { this.onEquip?.(item.id); this.closeBag(); });
+      this.bagItems.appendChild(d);
     });
   }
-
   updateHP(hp) { if (this.hpVal) this.hpVal.textContent = Math.max(0, Math.round(hp)); }
-  updateScore(score) { if (this.scoreVal) this.scoreVal.textContent = score; }
-  updateTeamScores(blue, red, target) {
-    if (this.scoreBlue) this.scoreBlue.textContent = blue;
-    if (this.scoreRed) this.scoreRed.textContent = red;
-    if (this.scoreTarget && target) this.scoreTarget.textContent = target;
-  }
-  showHitMarker() {
-    if (!this.hitMarker) return;
-    this.hitMarker.classList.add('active');
-    clearTimeout(this._hmTimer);
-    this._hmTimer = setTimeout(() => this.hitMarker.classList.remove('active'), 110);
-  }
-  showDamageFlash() {
-    if (!this.damageFlash) return;
-    this.damageFlash.style.opacity = '1';
-    clearTimeout(this._dfTimer);
-    this._dfTimer = setTimeout(() => { this.damageFlash.style.opacity = '0'; }, 140);
-  }
-  pushKillFeed(text) {
-    if (!this.killFeed) return;
-    const d = document.createElement('div'); d.className = 'kf-item'; d.textContent = text;
-    this.killFeed.prepend(d);
-    setTimeout(() => d.remove(), 3500);
-  }
-  showMatchEnd(winnerText) {
-    const b = document.getElementById('match-end-banner');
-    const t = document.getElementById('match-winner-text');
-    if (t) t.textContent = winnerText;
-    b?.classList.remove('hidden');
-  }
-  updateWeaponName(name) { if (this.weaponName) this.weaponName.textContent = name; }
-  updateAmmo(cur, max) { if (this.ammoCur) this.ammoCur.textContent = cur; if (this.ammoMax) this.ammoMax.textContent = max; }
-  static showError(msg) {
-    const banner = document.getElementById('error-banner'), text = document.getElementById('error-text');
-    if (banner && text) { text.textContent = msg; banner.classList.remove('hidden'); }
-  }
+  updateScore(s) { if (this.scoreVal) this.scoreVal.textContent = s; }
+  updateTeamScores(b, r, t) { if (this.scoreBlue) this.scoreBlue.textContent = b; if (this.scoreRed) this.scoreRed.textContent = r; if (this.scoreTarget && t) this.scoreTarget.textContent = t; }
+  showHitMarker() { this.hitMarker?.classList.add('active'); clearTimeout(this._hm); this._hm = setTimeout(() => this.hitMarker?.classList.remove('active'), 110); }
+  showDamageFlash() { if (!this.damageFlash) return; this.damageFlash.style.opacity = '1'; clearTimeout(this._df); this._df = setTimeout(() => { this.damageFlash.style.opacity = '0'; }, 150); }
+  pushKillFeed(txt) { if (!this.killFeed) return; const d = document.createElement('div'); d.className = 'kf-item'; d.textContent = txt; this.killFeed.prepend(d); setTimeout(() => d.remove(), 3500); }
+  showMatchEnd(txt) { const t = document.getElementById('match-winner-text'); if (t) t.textContent = txt; document.getElementById('match-end-banner')?.classList.remove('hidden'); }
+  updateWeaponName(n) { if (this.weaponName) this.weaponName.textContent = n; }
+  updateAmmo(c, m) { if (this.ammoCur) this.ammoCur.textContent = c; if (this.ammoMax) this.ammoMax.textContent = m; }
+  static showError(msg) { const b = document.getElementById('error-banner'), t = document.getElementById('error-text'); if (b && t) { t.textContent = msg; b.classList.remove('hidden'); } }
 }
