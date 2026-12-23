@@ -644,6 +644,22 @@ const syncPlayerListUI = () => hud.updatePlayerList?.([
 ]);
 const broadcastNet = (m) => connections.forEach((c) => { if (c?.open) { try { c.send(m); } catch (_) {} } });
 
+function broadcastStateNow() {
+  broadcastNet({
+    type: 'state',
+    peerId: peer?.id || '',
+    name: matchState.playerName,
+    team: matchState.team,
+    hat: matchState.hat,
+    isHost: matchState.isHost,
+    weaponId: player.weaponId,
+    pos: player.pos.toArray(),
+    yaw: player.yaw,
+    scores: matchState.scores,
+    targetScore: matchState.targetScore
+  });
+}
+
 function upsertRemote(key, d) {
   const team = d.team === 'red' ? 'red' : 'blue';
   const hat = HAT_OPTIONS.includes(d.hat) ? d.hat : 'cap';
@@ -696,7 +712,7 @@ function setupConn(conn) {
       };
       img.src = d.dataUrl;
     } else if (d.type === 'shoot') { const rp = remotePlayers.get(key); if (rp) rp.mesh.userData.recoil = 0.22; playGunSound(d.weaponId || 'glock', 0.7); }
-    else if (d.type === 'hit' && d.targetPeer === peer?.id) {
+    else if (d.type === 'hit' && d.attackerTeam !== matchState.team && (!d.targetPeer || d.targetPeer === peer?.id || !peer?.id)) {
       spawnBloodEffect(camera.position.clone().add(new THREE.Vector3(0, -0.2, 0)));
       player.hp -= d.damage || 25; hud.updateHP?.(player.hp); hud.showDamageFlash?.();
       if (player.hp <= 0) { addTeamScore(d.attackerTeam || 'red'); respawnLocalPlayer(); }
@@ -723,7 +739,7 @@ function respawnLocalPlayer() {
   const team = matchState.team === 'red' ? 'red' : 'blue';
   const b = BASE_SPAWNS[team];
   player.spawnSlot = (player.spawnSlot + 1) % 4;
-  const offsets = [[-1.5, -1.5], [1.5, -1.5], [-1.5, 1.5], [1.5, 1.5]][player.spawnSlot];
+  const offsets = [[-1.6, -1.6], [1.6, -1.6], [-1.6, 1.6], [1.6, 1.6]][player.spawnSlot];
   player.pos.set(b.pos.x + offsets[0], b.pos.y, b.pos.z + offsets[1]);
   player.vel.set(0, 0, 0);
   player.hp = 100;
@@ -732,6 +748,7 @@ function respawnLocalPlayer() {
   camera.position.set(player.pos.x, player.pos.y + player.eyeHeight, player.pos.z);
   camera.rotation.set(player.pitch, player.yaw, 0, 'YXZ');
   hud.updateHP?.(100);
+  broadcastStateNow();
 }
 
 weapons.onHitScan = (cfg) => {
@@ -745,7 +762,10 @@ weapons.onHitScan = (cfg) => {
       const h = hits[0];
       spawnBloodEffect(h.point, h.face?.normal || null);
       hud.showHitMarker?.(); player.score += 10; hud.updateScore?.(player.score);
-      const c = connections.get(id); if (c?.open) c.send({ type: 'hit', targetPeer: id, damage: cfg.damage || 25, attackerTeam: matchState.team, attackerName: matchState.playerName });
+      const payload = { type: 'hit', targetPeer: id, damage: cfg.damage || 25, attackerTeam: matchState.team, attackerName: matchState.playerName };
+      const direct = connections.get(id);
+      if (direct?.open) direct.send(payload);
+      else broadcastNet(payload);
     }
   });
 };
@@ -766,7 +786,7 @@ function triggerShoot(nowSec) {
 }
 
 hud.onTeamSelect = (t) => { matchState.team = t === 'red' ? 'red' : 'blue'; saveMobileSettings(); respawnLocalPlayer(); syncPlayerListUI(); };
-hud.onNameChange = (n) => { matchState.playerName = n || 'Oyuncu'; saveMobileSettings(); syncPlayerListUI(); };
+hud.onNameChange = (n) => { matchState.playerName = n || 'Oyuncu'; saveMobileSettings(); syncPlayerListUI(); broadcastStateNow(); };
 hud.onCreateRoom = createRoom; hud.onJoinRoom = joinRoom;
 hud.onStartMatch = (t) => { if (!matchState.isHost) return; matchState.targetScore = t; resetMatch(); broadcastNet({ type: 'start', targetScore: t }); };
 hud.onRematch = () => continueMatch();
@@ -807,7 +827,7 @@ function animate() {
   if (hud.fireHeld && canPlay()) triggerShoot(now * 0.001);
   if ((netTick += dt) >= 0.07) {
     netTick = 0;
-    broadcastNet({ type: 'state', peerId: peer?.id || '', name: matchState.playerName, team: matchState.team, hat: matchState.hat, isHost: matchState.isHost, weaponId: player.weaponId, pos: player.pos.toArray(), yaw: player.yaw, scores: matchState.scores, targetScore: matchState.targetScore });
+    broadcastStateNow();
   }
   renderer.render(scene, camera);
 }
