@@ -48,6 +48,8 @@ const player = {
   pitch: 0,
   onGround: false,
   hp: 100,
+  isDead: false,
+  respawnTimer: 0,
   score: 0,
   respawnY: -15,
   speedWalk: 4.5,
@@ -149,12 +151,12 @@ function playGunSound(weaponId = 'glock', scale = 1) {
     src.connect(g); g.connect(sfxCtx.destination); src.start();
     return;
   }
-  const now = sfxCtx.currentTime, len = weaponId === 'akm' ? 0.2 : 0.1;
+  const now = sfxCtx.currentTime, len = weaponId === 'knife' ? 0.08 : weaponId === 'akm' ? 0.2 : 0.1;
   const buf = sfxCtx.createBuffer(1, Math.floor(sfxCtx.sampleRate * len), sfxCtx.sampleRate);
   const ch = buf.getChannelData(0);
   for (let i = 0; i < ch.length; i++) ch[i] = (Math.random() * 2 - 1) * Math.exp(-i / (ch.length * 0.25));
   const src = sfxCtx.createBufferSource(), flt = sfxCtx.createBiquadFilter(), g = sfxCtx.createGain();
-  src.buffer = buf; flt.type = 'lowpass'; flt.frequency.value = weaponId === 'akm' ? 1100 : 2400;
+  src.buffer = buf; flt.type = 'lowpass'; flt.frequency.value = weaponId === 'knife' ? 3200 : weaponId === 'akm' ? 1100 : 2400;
   g.gain.setValueAtTime(0.6 * vol, now); g.gain.exponentialRampToValueAtTime(0.001, now + len);
   src.connect(flt); flt.connect(g); g.connect(sfxCtx.destination); src.start(now);
 }
@@ -458,7 +460,6 @@ function createSquareCharacter(team, weaponId = 'glock', hatId = 'cap', playerNa
   const legL = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.76, 0.26), bodyMat); legL.position.set(-0.17, 0.38, 0);
   const legR = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.76, 0.26), bodyMat); legR.position.set(0.17, 0.38, 0);
 
-  // Uzaktan da kolay vuruş için geniş hitbox
   const hitBoxMesh = new THREE.Mesh(
     new THREE.BoxGeometry(2.2, 3.2, 2.2),
     new THREE.MeshBasicMaterial({ color: 0xff0000, transparent: true, opacity: 0, depthWrite: false })
@@ -496,7 +497,7 @@ function tintEquippedGlockBlack() {
   });
 }
 
-// ---------- HUD, ÇANTA & DEVAM ----------
+// ---------- HUD, ÇANTA & ÖLÜM BANNERI ----------
 const hud = new HUD();
 window.__fpsUI = hud;
 const savedMobile = loadSavedSettings();
@@ -505,6 +506,24 @@ if (savedMobile?.playerName) matchState.playerName = savedMobile.playerName;
 if (savedMobile?.team === 'red' || savedMobile?.team === 'blue') matchState.team = savedMobile.team;
 if (HAT_OPTIONS.includes(savedMobile?.hat)) matchState.hat = savedMobile.hat;
 if (['clear', 'snow', 'rain'].includes(savedMobile?.weather)) matchState.weather = savedMobile.weather;
+
+function showDeathBanner(killerName, text) {
+  let el = document.getElementById('death-banner');
+  if (!el) {
+    el = document.createElement('div');
+    el.id = 'death-banner';
+    el.style.cssText = 'position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:rgba(127,29,29,.42);color:#fff;font:900 22px/1.3 sans-serif;z-index:9999;pointer-events:none;text-align:center;padding:16px';
+    document.body.appendChild(el);
+  }
+  el.textContent = text || `ÖLDÜN! (${killerName || 'Rakip'} seni vurdu) — Yeniden doğuyorsun...`;
+  el.classList.remove('hidden');
+  el.style.display = 'flex';
+}
+
+function hideDeathBanner() {
+  const el = document.getElementById('death-banner');
+  if (el) { el.classList.add('hidden'); el.style.display = 'none'; }
+}
 
 function refreshBagItems() {
   window.__bagItems = Object.keys(WEAPON_CONFIG).map((id) => {
@@ -535,7 +554,7 @@ wireContinueButtons();
 setWeatherMode(matchState.weather);
 
 function applyGentleAimAssist() {
-  if (!hud.settings?.aimAssist) return;
+  if (!hud.settings?.aimAssist || player.weaponId === 'knife') return;
   let bestYaw = null, bestPitch = null, bestAngle = 0.24;
   const camPos = camera.position, dir = new THREE.Vector3();
   remotePlayers.forEach((rp) => {
@@ -554,35 +573,35 @@ function applyGentleAimAssist() {
   }
 }
 
-// ---------- SİLAHLAR & UZAKTAN MERMİ HASARI ----------
+// ---------- SİLAHLAR, BIÇAK (YAKIN) & ÖLÜM/SKOR ----------
 const weapons = new WeaponSystem(scene, camera, audio, collision);
 weapons.onWeaponEquipped = (id) => { player.weaponId = id; tintEquippedGlockBlack(); refreshBagItems(); broadcastNet({ type: 'weapon', weaponId: id }); };
 weapons.loadAll().then(() => { try { weapons.equip('glock'); } catch (_) {} tintEquippedGlockBlack(); refreshBagItems(); }).catch(() => {});
 
 const hitCooldown = new Map();
 
-function sendHitToEnemy(id, rp, dmg, point, normal) {
+function sendHitToEnemy(id, rp, dmg, point, normal, isKnife) {
   const now = performance.now();
   const prev = hitCooldown.get(id) || 0;
-  if (now - prev < 110) return;
+  if (now - prev < (isKnife ? 380 : 120)) return;
   hitCooldown.set(id, now);
 
   spawnBloodEffect(point || rp.mesh.position.clone().add(new THREE.Vector3(0, 1.2, 0)), normal || null);
   hud.showHitMarker?.();
-  player.score += 10;
+  player.score += isKnife ? 50 : 15;
   hud.updateScore?.(player.score);
 
   const payload = {
     type: 'hit',
     targetPeer: id,
     targetTeam: rp.team,
-    damage: dmg || 25,
+    damage: isKnife ? 100 : (dmg || 25),
     attackerPeer: peer?.id || '',
     attackerTeam: matchState.team,
-    attackerName: matchState.playerName
+    attackerName: matchState.playerName,
+    weaponId: player.weaponId
   };
 
-  // Hem doğrudan bağlantıya hem broadcast'e gönder (tek yönlü düşme sorununu önler)
   connections.forEach((c) => {
     if (c?.open) {
       try { c.send(payload); } catch (_) {}
@@ -591,25 +610,30 @@ function sendHitToEnemy(id, rp, dmg, point, normal) {
 }
 
 function runHitScanCheck(cfg = {}) {
-  if (matchState.ended) return;
-  const dmg = cfg.damage || 25;
+  if (matchState.ended || player.isDead) return;
+  const isKnife = player.weaponId === 'knife' || !!cfg.isMelee;
+  const dmg = isKnife ? 100 : (cfg.damage || 25);
+  const maxDist = isKnife ? 3.4 : 500;
+
   const ray = new THREE.Raycaster();
   ray.setFromCamera(new THREE.Vector2(0, 0), camera);
-  ray.far = 500;
+  ray.far = maxDist;
 
   let hitAny = false;
   remotePlayers.forEach((rp, id) => {
     if (rp.team === matchState.team) return;
+    const distToEnemy = rp.mesh.position.distanceTo(player.pos);
+    if (distToEnemy > maxDist) return;
+
     rp.mesh.updateWorldMatrix(true, true);
     const targets = [rp.mesh.userData.hitBoxMesh, rp.mesh].filter(Boolean);
     const hits = ray.intersectObjects(targets, true);
-    if (hits.length > 0) {
+    if (hits.length > 0 && hits[0].distance <= maxDist) {
       hitAny = true;
-      sendHitToEnemy(id, rp, dmg, hits[0].point, hits[0].face?.normal || null);
+      sendHitToEnemy(id, rp, dmg, hits[0].point, hits[0].face?.normal || null, isKnife);
     }
   });
 
-  // Uzaktan nişan toleransı (duvar arkası olmasa bile uzaktan ıskalamasın)
   if (!hitAny) {
     const camPos = camera.position;
     const camDir = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion).normalize();
@@ -618,11 +642,11 @@ function runHitScanCheck(cfg = {}) {
       const center = rp.mesh.position.clone().add(new THREE.Vector3(0, 1.3, 0));
       const toEnemy = center.clone().sub(camPos);
       const dist = toEnemy.length();
-      if (dist < 0.2) return;
+      if (dist < 0.2 || dist > maxDist) return;
       const angle = toEnemy.normalize().angleTo(camDir);
-      const maxAngle = dist > 25 ? 0.16 : 0.12;
+      const maxAngle = isKnife ? 0.35 : (dist > 25 ? 0.16 : 0.12);
       if (angle < maxAngle) {
-        sendHitToEnemy(id, rp, dmg, center, null);
+        sendHitToEnemy(id, rp, dmg, center, null, isKnife);
       }
     });
   }
@@ -690,6 +714,30 @@ function upsertRemote(key, d) {
   syncPlayerListUI();
 }
 
+function handleLocalDeath(killerTeam, killerName, killerPeer) {
+  if (player.isDead || matchState.ended) return;
+  player.isDead = true;
+  player.respawnTimer = 1.8;
+  player.hp = 0;
+  hud.updateHP?.(0);
+  showDeathBanner(killerName);
+
+  const scoringTeam = killerTeam === 'blue' || killerTeam === 'red'
+    ? killerTeam
+    : (matchState.team === 'blue' ? 'red' : 'blue');
+
+  addTeamScore(scoringTeam);
+  broadcastNet({
+    type: 'death',
+    victimPeer: peer?.id || '',
+    victimTeam: matchState.team,
+    killerPeer: killerPeer || '',
+    killerTeam: scoringTeam,
+    killerName: killerName || 'Rakip',
+    scores: matchState.scores
+  });
+}
+
 function setupConn(conn) {
   connections.set(conn.peer, conn);
   conn.on('open', () => {
@@ -699,8 +747,13 @@ function setupConn(conn) {
   });
   conn.on('data', (d) => {
     if (!d?.type) return; const key = d.peerId || conn.peer;
-    if (d.type === 'hello' || d.type === 'state') upsertRemote(key, d);
-    else if (d.type === 'hat') { const rp = remotePlayers.get(key); if (rp) setCharacterHat(rp.mesh, d.hat); }
+    if (d.type === 'hello' || d.type === 'state') {
+      upsertRemote(key, d);
+      if (d.scores) {
+        matchState.scores = d.scores;
+        hud.updateTeamScores?.(matchState.scores.blue, matchState.scores.red, matchState.targetScore);
+      }
+    } else if (d.type === 'hat') { const rp = remotePlayers.get(key); if (rp) setCharacterHat(rp.mesh, d.hat); }
     else if (d.type === 'face' && d.dataUrl) {
       const rp = remotePlayers.get(key);
       const img = new Image();
@@ -714,17 +767,38 @@ function setupConn(conn) {
       if (d.attackerPeer && peer?.id && d.attackerPeer === peer.id) return;
       if (d.attackerTeam && d.attackerTeam === matchState.team) return;
       if (d.targetTeam && d.targetTeam !== matchState.team) return;
+      if (player.isDead || matchState.ended) return;
 
       spawnBloodEffect(camera.position.clone().add(new THREE.Vector3(0, -0.2, 0)));
-      player.hp -= d.damage || 25;
+      player.hp = Math.max(0, player.hp - (d.damage || 25));
       hud.updateHP?.(player.hp);
       hud.showDamageFlash?.();
       if (player.hp <= 0) {
-        addTeamScore(d.attackerTeam || (matchState.team === 'blue' ? 'red' : 'blue'));
-        respawnLocalPlayer();
+        handleLocalDeath(d.attackerTeam, d.attackerName, d.attackerPeer);
       }
-    } else if (d.type === 'score') { matchState.scores = d.scores; hud.updateTeamScores?.(matchState.scores.blue, matchState.scores.red, matchState.targetScore); }
-    else if (d.type === 'start' || d.type === 'rematch') { resetMatch(); document.getElementById('match-end-banner')?.classList.add('hidden'); hud.closeLobby?.(); }
+    } else if (d.type === 'death') {
+      if (d.scores) {
+        matchState.scores = d.scores;
+        hud.updateTeamScores?.(matchState.scores.blue, matchState.scores.red, matchState.targetScore);
+      }
+      if (d.killerTeam && d.killerTeam === matchState.team) {
+        player.score += 100;
+        hud.updateScore?.(player.score);
+      }
+      if (matchState.scores.blue >= matchState.targetScore || matchState.scores.red >= matchState.targetScore) {
+        const winTeam = matchState.scores.blue >= matchState.targetScore ? 'blue' : 'red';
+        matchState.ended = true;
+        hud.showMatchEnd?.(winTeam === 'blue' ? 'MAVİ TAKIM KAZANDI!' : 'KIRMIZI TAKIM KAZANDI!');
+        wireContinueButtons();
+      }
+    } else if (d.type === 'score') {
+      matchState.scores = d.scores;
+      hud.updateTeamScores?.(matchState.scores.blue, matchState.scores.red, matchState.targetScore);
+    } else if (d.type === 'start' || d.type === 'rematch') {
+      resetMatch();
+      document.getElementById('match-end-banner')?.classList.add('hidden');
+      hud.closeLobby?.();
+    }
   });
   conn.on('close', () => {
     const rp = remotePlayers.get(conn.peer); if (rp) { rp.mesh.userData.dispose(); scene.remove(rp.mesh); }
@@ -739,8 +813,26 @@ function bindPeer(p, code, isHost) {
 }
 function createRoom(code, target) { const rc = (code || Math.random().toString(36).slice(2, 7)).toUpperCase(); hud.setRoomCodeInput?.(rc); matchState.targetScore = target; peer?.destroy(); peer = new Peer('FPSARENA_' + rc); bindPeer(peer, rc, true); }
 function joinRoom(code) { if (!code) return; peer?.destroy(); peer = new Peer(); bindPeer(peer, code, false); peer.on('open', () => setupConn(peer.connect('FPSARENA_' + code))); }
-function addTeamScore(team) { if (matchState.ended) return; matchState.scores[team] = (matchState.scores[team] || 0) + 1; hud.updateTeamScores?.(matchState.scores.blue, matchState.scores.red, matchState.targetScore); broadcastNet({ type: 'score', scores: matchState.scores }); if (matchState.scores[team] >= matchState.targetScore) { matchState.ended = true; hud.showMatchEnd?.(team === 'blue' ? 'MAVİ TAKIM KAZANDI!' : 'KIRMIZI TAKIM KAZANDI!'); wireContinueButtons(); } }
-function resetMatch() { matchState.ended = false; matchState.scores = { blue: 0, red: 0 }; player.score = 0; hud.updateScore?.(0); hud.updateTeamScores?.(0, 0, matchState.targetScore); Object.values(weapons.weapons || {}).forEach((i) => { if (i && !i.cfg?.isMelee) i.ammo = i.cfg.magSize; }); respawnLocalPlayer(); }
+function addTeamScore(team) {
+  if (matchState.ended) return;
+  matchState.scores[team] = (matchState.scores[team] || 0) + 1;
+  hud.updateTeamScores?.(matchState.scores.blue, matchState.scores.red, matchState.targetScore);
+  broadcastNet({ type: 'score', scores: matchState.scores });
+  if (matchState.scores[team] >= matchState.targetScore) {
+    matchState.ended = true;
+    hud.showMatchEnd?.(team === 'blue' ? 'MAVİ TAKIM KAZANDI!' : 'KIRMIZI TAKIM KAZANDI!');
+    wireContinueButtons();
+  }
+}
+function resetMatch() {
+  matchState.ended = false;
+  matchState.scores = { blue: 0, red: 0 };
+  player.score = 0;
+  hud.updateScore?.(0);
+  hud.updateTeamScores?.(0, 0, matchState.targetScore);
+  Object.values(weapons.weapons || {}).forEach((i) => { if (i && !i.cfg?.isMelee) i.ammo = i.cfg.magSize; });
+  respawnLocalPlayer();
+}
 
 function respawnLocalPlayer() {
   const team = matchState.team === 'red' ? 'red' : 'blue';
@@ -750,15 +842,18 @@ function respawnLocalPlayer() {
   player.pos.set(b.pos.x + offsets[0], b.pos.y, b.pos.z + offsets[1]);
   player.vel.set(0, 0, 0);
   player.hp = 100;
+  player.isDead = false;
+  player.respawnTimer = 0;
   player.yaw = b.yaw;
   player.pitch = 0;
+  hideDeathBanner();
   camera.position.set(player.pos.x, player.pos.y + player.eyeHeight, player.pos.z);
   camera.rotation.set(player.pitch, player.yaw, 0, 'YXZ');
   hud.updateHP?.(100);
   broadcastStateNow();
 }
 
-const canPlay = () => !hud.bagOpen && !hud.settingsOpen && !hud.buttonEditMode && !matchState.ended;
+const canPlay = () => !hud.bagOpen && !hud.settingsOpen && !hud.buttonEditMode && !matchState.ended && !player.isDead;
 function triggerShoot(nowSec) {
   userInteracted = true;
   if (!canPlay()) return;
@@ -795,8 +890,15 @@ let last = performance.now(), accum = 0, netTick = 0;
 function animate() {
   requestAnimationFrame(animate);
   const now = performance.now(), dt = Math.min((now - last) / 1000, 0.1); last = now; accum += dt;
+
+  if (player.isDead && !matchState.ended) {
+    player.respawnTimer -= dt;
+    showDeathBanner(null, `ÖLDÜN! Yeniden doğmana ${Math.max(0.1, player.respawnTimer).toFixed(1)} sn...`);
+    if (player.respawnTimer <= 0) respawnLocalPlayer();
+  }
+
   while (accum >= 1 / 90) {
-    if (mapLoaded && !hud.lobbyOpen && !matchState.ended) {
+    if (mapLoaded && !hud.lobbyOpen && !matchState.ended && !player.isDead) {
       const f = new THREE.Vector3(-Math.sin(player.yaw), 0, -Math.cos(player.yaw)), r = new THREE.Vector3(Math.cos(player.yaw), 0, -Math.sin(player.yaw));
       const dir = new THREE.Vector3().addScaledVector(f, -(player.joyY || 0)).addScaledVector(r, player.joyX || 0);
       if (dir.lengthSq() > 1) dir.normalize();
@@ -808,7 +910,7 @@ function animate() {
       const gy = groundAt(np);
       if (gy !== null && np.y <= gy + 0.05) { np.y = gy; player.vel.y = 0; player.onGround = true; } else player.onGround = false;
       player.pos.copy(np);
-      if (collision.checkFall(player.pos)) respawnLocalPlayer();
+      if (collision.checkFall(player.pos)) handleLocalDeath(null, 'Harita Dışı', '');
       camera.position.set(player.pos.x, player.pos.y + player.eyeHeight, player.pos.z); camera.rotation.set(player.pitch, player.yaw, 0, 'YXZ');
     }
     accum -= 1 / 90;
