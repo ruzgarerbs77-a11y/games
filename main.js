@@ -24,7 +24,7 @@ scene.add(sun);
 
 const BASE_SPAWNS = {
   blue: { pos: new THREE.Vector3(-12, 1.2, -4), yaw: -Math.PI / 2 },
-  red:  { pos: new THREE.Vector3(12,  1.2,  4), yaw: Math.PI / 2 }
+  red:  { pos: new THREE.Vector3(12,  1.2,  4), yaw:  Math.PI / 2 }
 };
 const HAT_OPTIONS = ['none', 'cap', 'beanie', 'helmet', 'crown'];
 const HAT_LABELS = { none: 'Şapkasız', cap: 'Kasket', beanie: 'Bere', helmet: 'Taktik Kask', crown: 'Taç' };
@@ -59,7 +59,8 @@ const player = {
   joyX: 0,
   joyY: 0,
   shake: 0,
-  weaponId: 'glock'
+  weaponId: 'glock',
+  spawnSlot: 0
 };
 
 let wallBoxes = [];
@@ -94,13 +95,14 @@ function saveMobileSettings() {
 // ---------- SES MOTORU (GİRİŞTE TAM SESSİZ) ----------
 const audio = new AudioManager();
 window.__fpsAudio = audio;
+const bootAt = performance.now();
 let sfxCtx = null, globalVolume = 0.9, lastSfxTime = 0, userInteracted = false;
 const soundBuffers = { glock: null, akm: null };
 let soundLoadStarted = false;
 
 if (audio && typeof audio.playShoot === 'function') {
   const orig = audio.playShoot.bind(audio);
-  audio.playShoot = (...a) => (!userInteracted ? undefined : orig(...a));
+  audio.playShoot = (...a) => (!userInteracted || performance.now() - bootAt < 1200 ? undefined : orig(...a));
 }
 
 async function loadBuf(urls, key) {
@@ -134,7 +136,8 @@ function unlockAudio() {
 );
 
 function playGunSound(weaponId = 'glock', scale = 1) {
-  if (!userInteracted || !sfxCtx || sfxCtx.state !== 'running') return;
+  if (!userInteracted || performance.now() - bootAt < 1200) return;
+  if (!sfxCtx || sfxCtx.state !== 'running') return;
   const nowMs = performance.now();
   if (nowMs - lastSfxTime < (weaponId === 'akm' ? 85 : 65)) return;
   lastSfxTime = nowMs;
@@ -176,7 +179,7 @@ function spawnBloodEffect(point, normal = null) {
   }
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-  const mat = new THREE.PointsMaterial({ color: 0xb91c1c, size: 0.14, transparent: true, opacity: 0.95 });
+  const mat = new THREE.PointsMaterial({ color: 0xb91c1c, size: 0.14, transparent: true, opacity: 0.95, depthWrite: false });
   const pts = new THREE.Points(geo, mat);
   scene.add(pts);
   bloodBursts.push({ pts, geo, mat, velocities, age: 0, maxAge: 0.55 });
@@ -355,14 +358,14 @@ function pushOutOfWalls(pos, radius = 0.3) {
     const spanX = Math.max(8, (overall.max.x - overall.min.x) * 0.28), midZ = (overall.min.z + overall.max.z) * 0.5;
     const bY = groundAt(new THREE.Vector3(-spanX, overall.max.y, midZ - 4)) ?? (overall.min.y + 1);
     const rY = groundAt(new THREE.Vector3( spanX, overall.max.y, midZ + 4)) ?? (overall.min.y + 1);
-    BASE_SPAWNS.blue.pos.set(-spanX, bY + 0.1, midZ - 4);
-    BASE_SPAWNS.red.pos.set(spanX, rY + 0.1, midZ + 4);
+    BASE_SPAWNS.blue.pos.set(-spanX, bY + 0.15, midZ - 4);
+    BASE_SPAWNS.red.pos.set( spanX, rY + 0.15, midZ + 4);
   } catch (_) {
     const g = new THREE.Mesh(new THREE.PlaneGeometry(60, 60), new THREE.MeshStandardMaterial({ color: 0x445544 }));
     g.rotation.x = -Math.PI / 2; scene.add(g); mapMeshes.push(g);
   }
-  respawnLocalPlayer();
   mapLoaded = true;
+  respawnLocalPlayer();
 })();
 
 // ---------- İSİM ETİKETİ, KARAKTER, SADECE SİYAH GLOCK & ŞAPKA ----------
@@ -454,7 +457,7 @@ function createSquareCharacter(team, weaponId = 'glock', hatId = 'cap', playerNa
   const handSlot = new THREE.Group(); handSlot.position.set(0, -0.48, 0.12); handSlot.add(buildHandWeapon(weaponId)); armR.add(handSlot);
   const legL = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.76, 0.26), bodyMat); legL.position.set(-0.17, 0.38, 0);
   const legR = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.76, 0.26), bodyMat); legR.position.set(0.17, 0.38, 0);
-  const hitBoxMesh = new THREE.Mesh(new THREE.BoxGeometry(1.25, 2.35, 1.15), new THREE.MeshBasicMaterial({ visible: false })); hitBoxMesh.position.y = 1.15;
+  const hitBoxMesh = new THREE.Mesh(new THREE.BoxGeometry(1.3, 2.4, 1.2), new THREE.MeshBasicMaterial({ visible: false })); hitBoxMesh.position.y = 1.15;
 
   root.add(torso, chest, head, face, nameTag, hatSlot, armR, legL, legR, hitBoxMesh);
   const onFace = (t) => { faceMat.map = t; faceMat.needsUpdate = true; };
@@ -640,6 +643,22 @@ const syncPlayerListUI = () => hud.updatePlayerList?.([
 ]);
 const broadcastNet = (m) => connections.forEach((c) => { if (c?.open) { try { c.send(m); } catch (_) {} } });
 
+function broadcastStateNow() {
+  broadcastNet({
+    type: 'state',
+    peerId: peer?.id || '',
+    name: matchState.playerName,
+    team: matchState.team,
+    hat: matchState.hat,
+    isHost: matchState.isHost,
+    weaponId: player.weaponId,
+    pos: player.pos.toArray(),
+    yaw: player.yaw,
+    scores: matchState.scores,
+    targetScore: matchState.targetScore
+  });
+}
+
 function upsertRemote(key, d) {
   const team = d.team === 'red' ? 'red' : 'blue';
   const hat = HAT_OPTIONS.includes(d.hat) ? d.hat : 'cap';
@@ -695,7 +714,7 @@ function setupConn(conn) {
       };
       img.src = d.dataUrl;
     } else if (d.type === 'shoot') { const rp = remotePlayers.get(key); if (rp) rp.mesh.userData.recoil = 0.22; playGunSound(d.weaponId || 'glock', 0.7); }
-    else if (d.type === 'hit' && d.targetPeer === peer?.id) {
+    else if (d.type === 'hit' && d.attackerTeam !== matchState.team && (!d.targetPeer || d.targetPeer === peer?.id || !peer?.id)) {
       spawnBloodEffect(camera.position.clone().add(new THREE.Vector3(0, -0.2, 0)));
       player.hp -= d.damage || 25; hud.updateHP?.(player.hp); hud.showDamageFlash?.();
       if (player.hp <= 0) { addTeamScore(d.attackerTeam || 'red'); respawnLocalPlayer(); }
@@ -717,37 +736,59 @@ function createRoom(code, target) { const rc = (code || Math.random().toString(3
 function joinRoom(code) { if (!code) return; peer?.destroy(); peer = new Peer(); bindPeer(peer, code, false); peer.on('open', () => setupConn(peer.connect('FPSARENA_' + code))); }
 function addTeamScore(team) { if (matchState.ended) return; matchState.scores[team] = (matchState.scores[team] || 0) + 1; hud.updateTeamScores?.(matchState.scores.blue, matchState.scores.red, matchState.targetScore); broadcastNet({ type: 'score', scores: matchState.scores }); if (matchState.scores[team] >= matchState.targetScore) { matchState.ended = true; hud.showMatchEnd?.(team === 'blue' ? 'MAVİ TAKIM KAZANDI!' : 'KIRMIZI TAKIM KAZANDI!'); wireContinueButtons(); } }
 function resetMatch() { matchState.ended = false; matchState.scores = { blue: 0, red: 0 }; player.score = 0; hud.updateScore?.(0); hud.updateTeamScores?.(0, 0, matchState.targetScore); Object.values(weapons.weapons || {}).forEach((i) => { if (i && !i.cfg?.isMelee) i.ammo = i.cfg.magSize; }); respawnLocalPlayer(); }
-function respawnLocalPlayer() { const b = BASE_SPAWNS[matchState.team] || BASE_SPAWNS.blue; player.pos.copy(b.pos); player.vel.set(0, 0, 0); player.hp = 100; player.yaw = b.yaw; player.pitch = 0; hud.updateHP?.(100); }
+
+function respawnLocalPlayer() {
+  const team = matchState.team === 'red' ? 'red' : 'blue';
+  const b = BASE_SPAWNS[team] || BASE_SPAWNS.blue;
+  player.spawnSlot = (player.spawnSlot + 1) % 4;
+  const offsets = [[-1.6, -1.6], [1.6, -1.6], [-1.6, 1.6], [1.6, 1.6]][player.spawnSlot];
+  player.pos.set(b.pos.x + offsets[0], b.pos.y, b.pos.z + offsets[1]);
+  player.vel.set(0, 0, 0);
+  player.hp = 100;
+  player.yaw = b.yaw;
+  player.pitch = 0;
+  camera.position.set(player.pos.x, player.pos.y + player.eyeHeight, player.pos.z);
+  camera.rotation.set(player.pitch, player.yaw, 0, 'YXZ');
+  hud.updateHP?.(100);
+  broadcastStateNow();
+}
 
 weapons.onHitScan = (cfg) => {
   if (matchState.ended) return;
-  const ray = new THREE.Raycaster(); ray.setFromCamera(new THREE.Vector2(0, 0), camera); ray.far = Math.max(cfg.range || 140, 140);
+  const ray = new THREE.Raycaster(); ray.setFromCamera(new THREE.Vector2(0, 0), camera); ray.far = Math.max(cfg.range || 160, 160);
   remotePlayers.forEach((rp, id) => {
     if (rp.team === matchState.team) return;
-    const hits = ray.intersectObject(rp.mesh.userData.hitBoxMesh, false);
-    const meshHits = hits.length ? hits : ray.intersectObject(rp.mesh, true);
-    if (meshHits.length > 0) {
-      const h = meshHits[0];
+    const targets = [rp.mesh.userData.hitBoxMesh, rp.mesh].filter(Boolean);
+    const hits = ray.intersectObjects(targets, true);
+    if (hits.length > 0) {
+      const h = hits[0];
       spawnBloodEffect(h.point, h.face?.normal || null);
       hud.showHitMarker?.(); player.score += 10; hud.updateScore?.(player.score);
-      const c = connections.get(id); if (c?.open) c.send({ type: 'hit', targetPeer: id, damage: cfg.damage, attackerTeam: matchState.team, attackerName: matchState.playerName });
+      const payload = { type: 'hit', targetPeer: id, damage: cfg.damage || 25, attackerTeam: matchState.team, attackerName: matchState.playerName };
+      const c = connections.get(id);
+      if (c?.open) c.send(payload);
+      else broadcastNet(payload);
     }
   });
 };
 
-const canPlay = () => !hud.bagOpen && !hud.settingsOpen && !hud.lobbyOpen && !hud.buttonEditMode && !matchState.ended;
+const canPlay = () => !hud.bagOpen && !hud.settingsOpen && !hud.buttonEditMode && !matchState.ended;
 function triggerShoot(nowSec) {
-  userInteracted = true; if (!canPlay()) return;
+  userInteracted = true;
+  if (!canPlay()) return;
+  if (hud.lobbyOpen) hud.closeLobby?.();
   applyGentleAimAssist();
   const inst = weapons.getCurrent?.();
-  if (!weapons.tryShoot?.(nowSec) || !inst) return;
-  hud.updateAmmo?.(inst.cfg.isMelee ? '∞' : inst.ammo, inst.cfg.isMelee ? '∞' : inst.maxAmmo);
-  playGunSound(inst.id, 1);
-  broadcastNet({ type: 'shoot', peerId: peer?.id || '', weaponId: inst.id, pos: player.pos.toArray() });
+  if (inst && !inst.cfg?.isMelee && inst.ammo <= 0) { weapons.reload?.(); return; }
+  const fired = weapons.tryShoot?.(nowSec);
+  if (!fired && !inst) return;
+  if (inst) hud.updateAmmo?.(inst.cfg.isMelee ? '∞' : inst.ammo, inst.cfg.isMelee ? '∞' : inst.maxAmmo);
+  playGunSound(inst?.id || player.weaponId || 'glock', 1);
+  broadcastNet({ type: 'shoot', peerId: peer?.id || '', weaponId: inst?.id || player.weaponId, pos: player.pos.toArray() });
 }
 
-hud.onTeamSelect = (t) => { matchState.team = t; saveMobileSettings(); respawnLocalPlayer(); syncPlayerListUI(); };
-hud.onNameChange = (n) => { matchState.playerName = n || 'Oyuncu'; saveMobileSettings(); syncPlayerListUI(); };
+hud.onTeamSelect = (t) => { matchState.team = t === 'red' ? 'red' : 'blue'; saveMobileSettings(); respawnLocalPlayer(); syncPlayerListUI(); };
+hud.onNameChange = (n) => { matchState.playerName = n || 'Oyuncu'; saveMobileSettings(); syncPlayerListUI(); broadcastStateNow(); };
 hud.onCreateRoom = createRoom; hud.onJoinRoom = joinRoom;
 hud.onStartMatch = (t) => { if (!matchState.isHost) return; matchState.targetScore = t; resetMatch(); broadcastNet({ type: 'start', targetScore: t }); };
 hud.onRematch = () => continueMatch();
@@ -788,7 +829,7 @@ function animate() {
   if (hud.fireHeld && canPlay()) triggerShoot(now * 0.001);
   if ((netTick += dt) >= 0.07) {
     netTick = 0;
-    broadcastNet({ type: 'state', peerId: peer?.id || '', name: matchState.playerName, team: matchState.team, hat: matchState.hat, isHost: matchState.isHost, weaponId: player.weaponId, pos: player.pos.toArray(), yaw: player.yaw, scores: matchState.scores, targetScore: matchState.targetScore });
+    broadcastStateNow();
   }
   renderer.render(scene, camera);
 }
